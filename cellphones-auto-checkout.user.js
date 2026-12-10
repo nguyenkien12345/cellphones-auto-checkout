@@ -92,8 +92,8 @@
             // + Đổi riêng chữ "đ" thành "d" (vì trong Unicode "đ" là ký tự độc lập, không tách được bằng NFD)
             .replace(/đ/g, 'd');
 
-    // === Kiểm tra chuỗi value có chứa bất kỳ từ khoá nào trong `targets` không (không phân biệt hoa thường/dấu) ===
-    // // VD: matchesAny("TP. Hồ Chí Minh", ["HCM", "Hồ Chí Minh"]) -> true; matchesAny("Hà Nội", ["HCM", "Gò Vấp"]) -> false
+    // === Kiểm tra chuỗi value có chứa bất kỳ từ khoá nào trong targets không (không phân biệt hoa thường/dấu) ===
+    // VD: matchesAny("TP. Hồ Chí Minh", ["HCM", "Hồ Chí Minh"]) -> true; matchesAny("Hà Nội", ["HCM", "Gò Vấp"]) -> false
     const matchesAny = (value, targets) => {
         const v = fold(value);
         return targets.some((t) => v.includes(fold(t)));
