@@ -64,10 +64,19 @@
     /* ============================================================
      * TIỆN ÍCH CHUỖI / TIỀN
      * ============================================================ */
+    // === Chuẩn hoá chuỗi về chữ thường, gộp khoảng trắng và đồng bộ bảng mã tiếng Việt để so khớp không bị trượt ===
+    // VD 1: "  Nhận   tại\n\t cửa hàng  " => nhận tại cửa hàng
+    // VD 2: "Giảm\u00a0500.000đ" (copy từ HTML có &nbsp;) hoặc "Ho\u0302\u0300 Chi\u0301 Minh" (chữ ghép dấu rời) => "giảm 500.000đ" / "hồ chí minh"
     const norm = (s) =>
         String(s ?? '')
+            // + normalize('NFC'): Đồng bộ cách mã hoá dấu tiếng Việt. Trong Unicode, cùng chữ "ế" có thể tồn tại 2 kiểu:
+            // - NFC (dựng sẵn): 1 ký tự duy nhất ế (\u1ebf)
+            // - NFD (tách dấu): chữ e + mũ ^ + dấu sắc ´ ghép lại (e\u0302\u0301)
+            // => Chúng ta sẽ ép mọi chữ tiếng Việt về cùng 1 chuẩn dựng sẵn (giống kiểu gõ thông thường trong code) để so sánh bằng === / .includes() luôn khớp
             .normalize('NFC')
+            // + \u00a0 là non-breaking space (&nbsp; trong HTML) — web bán hàng rất hay dùng để giữ chữ không bị rớt dòng (ví dụ 500.000&nbsp;đ hoặc Tỉnh/Thành&nbsp;phố)
             .replace(/\u00a0/g, ' ')
+            // + replace(/\s+/g, ' '): Gộp mọi khoảng trắng liên tiếp thành 1 dấu cách
             .replace(/\s+/g, ' ')
             .trim()
             .toLowerCase();
@@ -252,7 +261,7 @@
 
     async function waitFor(fn, { timeout = CONFIG.waitTimeoutMs, interval = 250 } = {}) {
         const end = Date.now() + timeout;
-        for (;;) {
+        for (; ;) {
             checkAbort();
             let res = null;
             try {
