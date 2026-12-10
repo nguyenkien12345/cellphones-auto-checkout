@@ -81,8 +81,16 @@
             .trim()
             .toLowerCase();
 
-    // Bỏ dấu để so khớp tên địa điểm ("Gò Vấp" == "Go Vap", NFC/NFD đều được).
-    const fold = (s) => norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+    // === Chuẩn hoá và bỏ toàn bộ dấu tiếng Việt (kể cả đ -> d) để so khớp tên địa điểm không phân biệt có dấu/không dấu ===
+    // VD: "Quận Gò Vấp" -> "quan go vap", "Lê Quang Định" -> "le quang dinh"
+    const fold = (s) =>
+        norm(s)
+            // + Tách chữ cái và dấu thanh, mũ, móc, trăng ra riêng (vd "ấ" → "a" + ^ + ´)
+            .normalize('NFD')
+            // + Xoá toàn bộ các ký tự dấu vừa tách ra (chỉ còn lại chữ cái gốc)
+            .replace(/[\u0300-\u036f]/g, '')
+            // + Đổi riêng chữ "đ" thành "d" (vì trong Unicode "đ" là ký tự độc lập, không tách được bằng NFD)
+            .replace(/đ/g, 'd');
 
     const matchesAny = (value, targets) => {
         const v = fold(value);
