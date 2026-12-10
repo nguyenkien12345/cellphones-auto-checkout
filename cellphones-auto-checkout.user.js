@@ -99,8 +99,19 @@
         return targets.some((t) => v.includes(fold(t)));
     };
 
+    // === Thêm dấu \ trước các ký tự đặc biệt của RegExp để ghép chuỗi vào new RegExp(...) an toàn như chữ thường ===
+    // VD 1: escapeRe("Tỉnh/TP (HCM)") -> "Tỉnh/TP \\(HCM\\)"
+    // VD 2: escapeRe("100.000đ") -> "100\\.000đ"
+    // - $& đại diện cho chính ký tự vừa khớp, nên '\\$&' sẽ chèn thêm \ ngay trước các ký tự như ., *, +, ?, (, )... tránh bị RegExp hiểu nhầm là cú pháp
+    // - Lý do trong code phải viết '\\$&' (2 dấu \) là vì trong chuỗi JavaScript, dấu \ là ký tự escape, nên muốn tạo ra 1 dấu \ thật thì phải viết \\
     const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+    // === Mẫu regex bắt số tiền tiếng Việt gồm 2 nhóm: [1] phần số (có phân cách hàng nghìn hoặc thập phân) và [2] đơn vị tiền ===
+    // VD: "500.000đ" -> ["500.000", "đ"], "1,5 triệu" -> ["1,5", "triệu"], "200k" -> ["200", "k"]
+    // - String.raw...`` → giữ nguyên dấu \ trong chuỗi để không phải viết \\d, \\s hai lần
+    // - Nhóm 1 (\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?) → bắt số dạng có dấu chấm/phẩy hàng nghìn (1.500.000, 500,000) hoặc số thường/thập phân (1,5, 200)
+    // - \s* → cho phép có hoặc không có khoảng trắng giữa số và đơn vị (500k hay 500 k đều khớp)
+    // - Nhóm 2 (triệu|tr\b|k\b|nghìn|ngàn|đ|₫|vnđ|vnd) → bắt đơn vị tiền; \b sau tr và k giúp không bắt nhầm chữ cái đầu của từ khác. \b chỉ coi chữ cái không dấu (a–z, 0–9, _) là "chữ". (VD "10 trang" hay "10 km")
     const MONEY_SRC = String.raw`(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(triệu|tr\b|k\b|nghìn|ngàn|đ|₫|vnđ|vnd)`;
 
     function moneyToNumber(numStr, unit) {
