@@ -1,372 +1,1096 @@
 // ==UserScript==
 // @name         CellphoneS Auto Checkout Helper (Gò Vấp)
-// @namespace    http://tampermonkey.net/
-// @version      1.0
-// @description  Tự động chọn giỏ hàng, áp mã tốt nhất, chọn cửa hàng Gò Vấp và ưu tiên MoMo trên CellphoneS
+// @namespace    https://cellphones.com.vn/
+// @version      2.0.0
+// @description  Tự tick sản phẩm trong giỏ, áp mã giảm tốt nhất, chọn Nhận tại cửa hàng (Gò Vấp) và phương thức thanh toán có ưu đãi. KHÔNG BAO GIỜ tự bấm nút thanh toán cuối cùng.
 // @match        https://cellphones.com.vn/*
+// @run-at       document-idle
+// @noframes
 // @grant        none
 // ==/UserScript==
 
 (function () {
     'use strict';
 
-    // === CẤU HÌNH ƯU TIÊN ===
-    const CONFIG = {
-        province: 'Hồ Chí Minh',
-        district: 'Quận Gò Vấp',
+    // Tránh chạy 2 lần khi cài trùng script / Tampermonkey inject lại.
+    if (window.__CPS_AUTO_CHECKOUT__) return;
+    window.__CPS_AUTO_CHECKOUT__ = true;
+
+    /* ============================================================
+     * CẤU HÌNH
+     * ============================================================ */
+    const CONFIG = Object.freeze({
+        // Các tên thay thế, khớp không phân biệt hoa thường / dấu.
+        province: ['Hồ Chí Minh', 'TP HCM', 'HCM'],
+        district: ['Quận Gò Vấp', 'Gò Vấp'],
         storePriority: ['Quang Trung', 'Nguyễn Oanh', 'Lê Quang Định'],
-        preferredPayment: 'MoMo',
-        promoKeywords: ['ưu đãi', 'giảm thêm', 'giảm', 'tối đa'],
-        stepDelayMs: 600,
+        // Không có chi nhánh ưu tiên nào thì có chọn đại cửa hàng đầu tiên không?
+        allowAnyStoreFallback: false,
+
+        preferredPayment: /momo/,
+        // Không có phương thức nào có ưu đãi thì vẫn chọn MoMo?
+        fallbackToPreferredPayment: false,
+
+        stepDelayMs: 500,
+        waitTimeoutMs: 8000,
+        navigationTimeoutMs: 12000,
+        stateTtlMs: 3 * 60 * 1000, // trạng thái "đang chạy" tự hết hạn sau 3 phút không hoạt động
+        maxVisitsPerRoute: 2,      // chống vòng lặp cart <-> payment-info
+        debug: false,
+    });
+
+    const PREFIX = '[AutoCPS]';
+    const STATE_KEY = 'cps_auto_checkout_v2';
+
+    // Nút cuối cùng ở trang payment-info: tuyệt đối không được click.
+    const FORBIDDEN_FINAL_RE =
+        /^(thanh toán|thanh toán ngay|đặt hàng|đặt hàng ngay|tiếp tục|xác nhận|xác nhận đặt hàng|hoàn tất|hoàn tất đặt hàng)(\s*\(\d+\))?$/;
+
+    const log = {
+        info: (...a) => console.info(PREFIX, ...a),
+        warn: (...a) => console.warn(PREFIX, ...a),
+        error: (...a) => console.error(PREFIX, ...a),
+        debug: (...a) => CONFIG.debug && console.debug(PREFIX, ...a),
     };
 
-    const STATE_KEY = 'cps_auto_checkout_running';
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-    // Tìm phần tử đang hiển thị theo nội dung chữ
-    function findVisibleByText(selector, textMatch, exact = false) {
-        const els = Array.from(document.querySelectorAll(selector)).filter(
-            (el) => el.offsetParent !== null
-        );
-        const keyword = textMatch.toLowerCase().trim();
-        return els.find((el) => {
-            const txt = (el.innerText || el.textContent || '').toLowerCase().trim();
-            return exact ? txt === keyword : txt.includes(keyword);
-        });
+    class AbortError extends Error {
+        constructor() { super('Đã dừng bởi người dùng'); this.name = 'AbortError'; }
+    }
+    // Lỗi "có chủ đích": dừng quy trình và báo cho người dùng, không phải bug.
+    class StopError extends Error {
+        constructor(msg) { super(msg); this.name = 'StopError'; }
     }
 
-    // Chờ một điều kiện xuất hiện trên DOM
-    async function waitFor(fn, timeout = 8000, interval = 250) {
-        const start = Date.now();
-        while (Date.now() - start < timeout) {
-            const res = fn();
-            if (res) return res;
-            await sleep(interval);
+    /* ============================================================
+     * TIỆN ÍCH CHUỖI / TIỀN
+     * ============================================================ */
+    const norm = (s) =>
+        String(s ?? '')
+            .normalize('NFC')
+            .replace(/\u00a0/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+
+    // Bỏ dấu để so khớp tên địa điểm ("Gò Vấp" == "Go Vap", NFC/NFD đều được).
+    const fold = (s) => norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+
+    const matchesAny = (value, targets) => {
+        const v = fold(value);
+        return targets.some((t) => v.includes(fold(t)));
+    };
+
+    const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    const MONEY_SRC = String.raw`(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(triệu|tr\b|k\b|nghìn|ngàn|đ|₫|vnđ|vnd)`;
+
+    function moneyToNumber(numStr, unit) {
+        const u = norm(unit);
+        if (u === 'triệu' || u === 'tr') return parseFloat(numStr.replace(',', '.')) * 1e6;
+        if (u === 'k' || u === 'nghìn' || u === 'ngàn') return parseFloat(numStr.replace(',', '.')) * 1e3;
+        return parseInt(numStr.replace(/[.,]/g, ''), 10);
+    }
+
+    function moneyMatches(text) {
+        return [...norm(text).matchAll(new RegExp(MONEY_SRC, 'giu'))]
+            .map((m) => ({ index: m.index, value: moneyToNumber(m[1], m[2]) }))
+            .filter((m) => Number.isFinite(m.value));
+    }
+
+    const firstMoney = (text) => moneyMatches(text)[0]?.value ?? null;
+
+    const lastIndexOfAny = (s, words) => Math.max(...words.map((w) => s.lastIndexOf(w)));
+
+    /**
+     * Ước lượng số tiền được giảm từ mô tả voucher/ưu đãi.
+     * Phân biệt: số tiền giảm trực tiếp, mức "tối đa", và điều kiện "đơn tối thiểu"
+     * (bản cũ lấy số lớn nhất => chọn nhầm voucher có "Đơn từ 5.000.000đ").
+     */
+    function estimateDiscount(rawText, orderTotal = 0) {
+        const text = norm(rawText);
+        let direct = 0;
+        let cap = 0;
+        let minOrder = 0;
+
+        for (const m of moneyMatches(text)) {
+            const before = text.slice(Math.max(0, m.index - 30), m.index);
+            const iMin = lastIndexOfAny(before, ['tối thiểu', 'đơn từ', 'đơn hàng từ', 'đơn trên', 'áp dụng cho đơn']);
+            const iCap = lastIndexOfAny(before, ['tối đa']);
+            const iDirect = lastIndexOfAny(before, ['giảm', 'hoàn', 'trị giá', 'tặng']);
+            const top = Math.max(iMin, iCap, iDirect);
+            if (top === -1 || top === iDirect) direct = Math.max(direct, m.value);
+            else if (top === iCap) cap = Math.max(cap, m.value);
+            else minOrder = Math.max(minOrder, m.value);
+        }
+
+        const pct = Math.max(0, ...[...text.matchAll(/(\d+(?:[.,]\d+)?)\s*%/g)].map((m) => parseFloat(m[1].replace(',', '.'))));
+        let percentValue = 0;
+        if (pct > 0) {
+            percentValue = orderTotal > 0 ? (orderTotal * pct) / 100 : cap; // không biết tổng tiền => tạm dùng mức trần
+            if (cap > 0) percentValue = Math.min(percentValue, cap);
+        }
+
+        return {
+            value: Math.round(Math.max(direct, percentValue)),
+            eligible: !(minOrder && orderTotal && orderTotal < minOrder),
+            minOrder,
+            cap,
+            pct,
+        };
+    }
+
+    const fmt = (n) => `${Math.round(n).toLocaleString('vi-VN')}đ`;
+
+    /* ============================================================
+     * TIỆN ÍCH DOM
+     * ============================================================ */
+    const isVisible = (el) => {
+        if (!el || !el.isConnected || !el.getClientRects().length) return false;
+        const st = getComputedStyle(el);
+        return st.visibility !== 'hidden' && st.display !== 'none';
+    };
+
+    const classOf = (el) => (el && el.getAttribute && el.getAttribute('class')) || '';
+
+    const isDisabledEl = (el) =>
+        !!el &&
+        (el.disabled === true ||
+            el.getAttribute('aria-disabled') === 'true' ||
+            /(^|[\s_-])(is-)?disabled($|[\s_-])/i.test(classOf(el)));
+
+    const isActiveLike = (el) => {
+        for (let n = el, i = 0; n && i < 3; n = n.parentElement, i++) {
+            if (['aria-selected', 'aria-pressed', 'aria-checked'].some((a) => n.getAttribute?.(a) === 'true')) return true;
+            if (/(^|[\s_-])(is-)?(active|selected|checked)($|[\s_-])/i.test(classOf(n))) return true;
+        }
+        return false;
+    };
+
+    const CHECKBOX_SEL = 'input[type="checkbox"], [role="checkbox"]';
+    const RADIO_SEL = 'input[type="radio"], [role="radio"]';
+
+    const isChecked = (ctrl) =>
+        ctrl.tagName === 'INPUT' ? ctrl.checked : ctrl.getAttribute('aria-checked') === 'true';
+
+    const toMatcher = (q, exact) => {
+        if (q instanceof RegExp) return (t) => q.test(t);
+        const k = norm(q);
+        return exact ? (t) => t === k : (t) => t.includes(k);
+    };
+
+    /**
+     * Tìm các phần tử SÂU NHẤT có text khớp. Bản cũ trả về phần tử đầu tiên
+     * (thường là div bọc cả trang) => querySelector bên trong lấy nhầm checkbox/nút.
+     */
+    function findAllByText(q, { root = document.body, selector = '*', exact = false, visible = true, maxLen = 200 } = {}) {
+        if (!root) return [];
+        const match = toMatcher(q, exact);
+        const out = [];
+        for (const el of root.querySelectorAll(selector)) {
+            if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || ui.contains(el)) continue;
+            const raw = el.textContent || '';
+            if (raw.length > maxLen * 3) continue;
+            const t = norm(raw);
+            if (!t || t.length > maxLen || !match(t)) continue;
+            if ([...el.children].some((c) => match(norm(c.textContent)))) continue;
+            if (visible && !isVisible(el)) continue;
+            out.push(el);
+        }
+        return out;
+    }
+
+    const findByText = (q, opts) => findAllByText(q, opts)[0] || null;
+
+    function closestWith(el, pred, maxDepth = 5) {
+        let n = el;
+        for (let i = 0; n && i <= maxDepth; i++, n = n.parentElement) {
+            try {
+                if (pred(n)) return n;
+            } catch (e) {
+                log.debug('closestWith predicate lỗi', e);
+            }
         }
         return null;
     }
 
-    // Mô phỏng click an toàn cho Vue/React SPA
-    function safeClick(el) {
-        if (!el) return false;
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-        el.click();
-        el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-        return true;
+    function readAmountByLabel(re) {
+        const label = findByText(re, { maxLen: 60 });
+        if (!label) return null;
+        const labelText = norm(label.textContent);
+        const rest = (a) => norm(a.textContent).replace(labelText, '');
+        const row = closestWith(label, (a) => firstMoney(rest(a)) != null, 3);
+        return row ? firstMoney(rest(row)) : null;
     }
 
-    // Tách số tiền giảm lớn nhất từ text voucher (VD: "Giảm 50.000đ" -> 50000)
-    function parseDiscountAmount(text) {
-        const matches = text.match(/(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:đ|vnd|k)/gi);
-        if (!matches) return 0;
-        let maxVal = 0;
-        for (const m of matches) {
-            const isK = /k$/i.test(m.trim());
-            const num = parseInt(m.replace(/[^\d]/g, ''), 10) || 0;
-            const val = isK ? num * 1000 : num;
-            if (val > maxVal) maxVal = val;
-        }
-        return maxVal;
+    /* ============================================================
+     * ĐIỀU KHIỂN CHẠY / DỪNG
+     * ============================================================ */
+    let currentCtrl = null;
+
+    function checkAbort() {
+        if (currentCtrl && currentCtrl.signal.aborted) throw new AbortError();
     }
 
-    // Mở popup "Áp dụng mã giảm giá" và chọn mã giảm nhiều nhất (nếu có)
-    async function applyBestVoucher() {
-        console.log('[AutoCPS] Kiểm tra mã giảm giá...');
-        // Tìm khối chứa chữ "Áp dụng mã giảm giá" rồi tìm nút "Chọn" bên trong
-        const voucherRows = Array.from(document.querySelectorAll('div, section')).filter(
-            (el) =>
-                el.offsetParent !== null &&
-                (el.innerText || '').includes('Áp dụng mã giảm giá') &&
-                (el.innerText || '').length < 120
-        );
-
-        let chooseBtn = null;
-        for (const row of voucherRows.reverse()) {
-            chooseBtn = findVisibleByText('button, a, span, div', 'Chọn', true);
-            const btnInRow = Array.from(row.querySelectorAll('button, a, span, div')).find(
-                (el) => (el.innerText || '').trim() === 'Chọn'
-            );
-            if (btnInRow) {
-                chooseBtn = btnInRow;
-                break;
-            }
-        }
-
-        if (!chooseBtn) {
-            console.log('[AutoCPS] Không thấy nút Chọn mã giảm giá.');
-            return;
-        }
-
-        safeClick(chooseBtn);
-        await sleep(1000);
-
-        // Tìm popup/modal mã giảm giá đang mở
-        const modal = document.querySelector('[role="dialog"], .modal, .ant-modal, .cps-popup');
-        if (!modal) {
-            console.log('[AutoCPS] Không mở được popup voucher hoặc không có voucher.');
-            return;
-        }
-
-        // Tìm các nút "Áp dụng" / "Chọn" đang khả dụng bên trong modal
-        const applyBtns = Array.from(modal.querySelectorAll('button')).filter((btn) => {
-            const txt = (btn.innerText || '').trim().toLowerCase();
-            return !btn.disabled && (txt === 'áp dụng' || txt === 'chọn');
+    function sleep(ms) {
+        const signal = currentCtrl && currentCtrl.signal;
+        return new Promise((resolve, reject) => {
+            if (signal && signal.aborted) return reject(new AbortError());
+            const onAbort = () => {
+                clearTimeout(timer);
+                reject(new AbortError());
+            };
+            const timer = setTimeout(() => {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                resolve();
+            }, ms);
+            if (signal) signal.addEventListener('abort', onAbort, { once: true });
         });
-
-        if (applyBtns.length > 0) {
-            let bestBtn = applyBtns[0];
-            let bestScore = -1;
-
-            for (const btn of applyBtns) {
-                const card = btn.closest('div[class*="voucher"], div[class*="coupon"], li, .item') || btn.parentElement;
-                const score = parseDiscountAmount(card ? card.innerText : '');
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestBtn = btn;
-                }
-            }
-
-            console.log(`[AutoCPS] Chọn voucher giảm cao nhất (~${bestScore.toLocaleString()}đ)`);
-            safeClick(bestBtn);
-            await sleep(700);
-        } else {
-            console.log('[AutoCPS] Không có voucher nào khả dụng.');
-        }
-
-        // Đóng modal nếu vẫn còn mở (nút Xác nhận / Xong / Đóng)
-        const confirmBtn = Array.from(modal.querySelectorAll('button')).find((b) =>
-            ['xác nhận', 'xong', 'đóng', 'áp dụng'].includes((b.innerText || '').trim().toLowerCase())
-        );
-        if (confirmBtn) safeClick(confirmBtn);
-        else {
-            const closeBtn = modal.querySelector('button[aria-label="Close"], .close, svg');
-            if (closeBtn) safeClick(closeBtn);
-        }
-        await sleep(CONFIG.stepDelayMs);
     }
 
-    // Chọn một mục trong dropdown (Tỉnh/Quận/Cửa hàng)
-    async function selectDropdownByPlaceholderOrLabel(labelText, targetTexts) {
-        const targets = Array.isArray(targetTexts) ? targetTexts : [targetTexts];
+    // Sleep không bị huỷ, dùng cho dọn dẹp (đóng popup) trong finally.
+    const rawSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-        // Tìm khối chứa label (Tỉnh/Thành phố, Quận/Huyện, Cửa hàng)
-        const labels = Array.from(document.querySelectorAll('label, div, p, span')).filter(
-            (el) => el.offsetParent !== null && (el.innerText || '').trim() === labelText
-        );
-        if (!labels.length) return false;
+    async function waitFor(fn, { timeout = CONFIG.waitTimeoutMs, interval = 250 } = {}) {
+        const end = Date.now() + timeout;
+        for (;;) {
+            checkAbort();
+            let res = null;
+            try {
+                res = fn();
+            } catch (e) {
+                log.debug('waitFor predicate lỗi', e);
+            }
+            if (res) return res;
+            if (Date.now() >= end) return null;
+            await sleep(interval);
+        }
+    }
 
-        const container = labels[0].parentElement;
-        const trigger =
-            container.querySelector('input, [role="combobox"], .ant-select-selector, button, div[class*="select"]') ||
-            container.nextElementSibling;
-
-        if (!trigger) return false;
-
-        // Nếu đã chọn sẵn đúng giá trị đầu tiên thì bỏ qua
-        const currentText = (container.innerText || trigger.value || '').toLowerCase();
-        if (targets.length === 1 && currentText.includes(targets[0].toLowerCase())) {
-            console.log(`[AutoCPS] "${labelText}" đã là "${targets[0]}".`);
-            return true;
+    /* ============================================================
+     * CLICK AN TOÀN
+     * ============================================================ */
+    /**
+     * @param {Element} [opts.trustedScope] Popup do CHÍNH script mở (vd popup voucher). Nút "Xác nhận"/"Hoàn tất"
+     *   bên trong nó được phép bấm. Không miễn trừ mọi modal nói chung, vì hộp thoại
+     *   "Xác nhận đặt hàng" của trang cũng là modal.
+     */
+    function safeClick(el, { force = false, trustedScope = null } = {}) {
+        if (!el || !el.isConnected || ui.contains(el)) return false;
+        if (!force && isDisabledEl(el)) {
+            log.debug('Bỏ qua click phần tử disabled', el);
+            return false;
         }
 
-        safeClick(trigger);
-        await sleep(800);
-
-        // Tìm danh sách option hiển thị theo thứ tự ưu tiên
-        for (const target of targets) {
-            const option = await waitFor(() => {
-                const candidates = Array.from(
-                    document.querySelectorAll('li, [role="option"], .dropdown-item, .ant-select-item-option, div[class*="item"]')
-                ).filter((el) => el.offsetParent !== null && !container.contains(el));
-
-                return candidates.find((el) =>
-                    (el.innerText || '').toLowerCase().includes(target.toLowerCase())
-                );
-            }, 2000);
-
-            if (option) {
-                console.log(`[AutoCPS] Đã chọn "${labelText}": ${option.innerText.trim()}`);
-                safeClick(option);
-                await sleep(CONFIG.stepDelayMs);
-                return true;
+        // Chốt chặn cứng: không bao giờ bấm nút đặt hàng/thanh toán cuối cùng.
+        if (getRoute() === 'payment') {
+            const btn = el.closest('button, a, [role="button"]') || el;
+            const trusted = !!trustedScope && trustedScope.isConnected && trustedScope.contains(btn);
+            if (!trusted && FORBIDDEN_FINAL_RE.test(norm(btn.textContent))) {
+                log.error('Đã chặn click vào nút thanh toán cuối:', norm(btn.textContent));
+                return false;
             }
         }
 
-        console.log(`[AutoCPS] Không tìm thấy lựa chọn phù hợp cho "${labelText}".`);
+        try {
+            el.scrollIntoView({ block: 'center', inline: 'nearest' });
+        } catch (_) { /* phần tử SVG cũ có thể không hỗ trợ */ }
+
+        // Click vào đúng phần tử nằm trên cùng tại tâm (giống người dùng thật),
+        // tránh trúng nút "X" xoá giá trị của dropdown.
+        let target = el;
+        const r = el.getBoundingClientRect();
+        let x = 0;
+        let y = 0;
+        if (r.width > 0 && r.height > 0) {
+            x = r.left + r.width / 2;
+            y = r.top + r.height / 2;
+            const hit = document.elementFromPoint(x, y);
+            if (hit && el.contains(hit)) target = hit;
+        }
+
+        const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
+        try {
+            target.dispatchEvent(new PointerEvent('pointerdown', opts));
+            target.dispatchEvent(new MouseEvent('mousedown', opts));
+            target.dispatchEvent(new PointerEvent('pointerup', opts));
+            target.dispatchEvent(new MouseEvent('mouseup', opts));
+            target.click();
+            return true;
+        } catch (e) {
+            log.warn('Click thất bại', e);
+            return false;
+        }
+    }
+
+    // Tick checkbox/radio có kiểm chứng: thử input -> label -> khung chứa cho tới khi trạng thái đổi.
+    async function clickToggle(ctrl, container, wantChecked = true) {
+        if (isChecked(ctrl) === wantChecked) return true;
+        const candidates = [
+            isVisible(ctrl) ? ctrl : null,
+            ctrl.closest('label'),
+            ctrl.labels && ctrl.labels[0],
+            container,
+            ctrl,
+        ].filter(Boolean);
+        for (const c of new Set(candidates)) {
+            safeClick(c, { force: c === ctrl });
+            if (await waitFor(() => isChecked(ctrl) === wantChecked, { timeout: 1500 })) return true;
+        }
         return false;
     }
 
-    // BƯỚC 1: XỬ LÝ TRANG GIỎ HÀNG (/cart)
-    async function handleCartPage() {
-        console.log('[AutoCPS] Đang xử lý trang Giỏ hàng...');
-
-        // 1. Tick chọn "Tất cả"
-        const selectAllLabel = await waitFor(() => findVisibleByText('label, div, span', 'Tất cả'));
-        if (selectAllLabel) {
-            const checkbox =
-                selectAllLabel.querySelector('input[type="checkbox"]') ||
-                selectAllLabel.parentElement?.querySelector('input[type="checkbox"]');
-            if (checkbox && !checkbox.checked) {
-                safeClick(checkbox);
-                await sleep(CONFIG.stepDelayMs);
-            }
+    function pressEscape() {
+        const target = document.activeElement || document.body;
+        for (const type of ['keydown', 'keyup']) {
+            target.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
         }
+    }
 
-        // 2. Kiểm tra và áp mã giảm giá tốt nhất
-        await applyBestVoucher();
+    /* ============================================================
+     * POPUP (MODAL)
+     * ============================================================ */
+    const MODAL_SEL =
+        '[role="dialog"], [aria-modal="true"], .modal, [class*="modal"], [class*="Modal"], [class*="popup"], [class*="Popup"], [class*="drawer"]';
 
-        // 3. Bấm nút "MUA NGAY" màu đỏ (nút chính ở cột phải)
-        const buyBtn = await waitFor(() => {
-            const btns = Array.from(document.querySelectorAll('button')).filter(
-                (b) => b.offsetParent !== null && (b.innerText || '').toUpperCase().includes('MUA NGAY') && !b.disabled
+    function visibleModals() {
+        return [...document.querySelectorAll(MODAL_SEL)].filter(
+            (m) => !ui.contains(m) && isVisible(m) && m.getBoundingClientRect().height > 80 && m.querySelector('button, [role="button"], input')
+        );
+    }
+
+    function newestModal(before) {
+        const fresh = visibleModals().filter((m) => !before.has(m));
+        // Lấy phần tử ngoài cùng trong các modal mới (tránh chỉ lấy phần header).
+        return fresh.find((m) => !fresh.some((o) => o !== m && o.contains(m))) || null;
+    }
+
+    async function closeModal(modal) {
+        if (!modal || !isVisible(modal)) return;
+        const closeBtn = [
+            ...modal.querySelectorAll('[aria-label*="close" i], [aria-label*="đóng" i], [class*="close"], [class*="Close"]'),
+        ].find(isVisible);
+        if (closeBtn) safeClick(closeBtn);
+        else {
+            const textBtn = findByText(/^(đóng|×|✕)$/, { root: modal });
+            if (textBtn) safeClick(textBtn);
+            else pressEscape();
+        }
+        for (let i = 0; i < 8 && isVisible(modal); i++) await rawSleep(150);
+        if (isVisible(modal)) {
+            pressEscape();
+            log.warn('Popup có thể vẫn đang mở, vui lòng tự đóng.');
+        }
+    }
+
+    /* ============================================================
+     * VOUCHER
+     * ============================================================ */
+    const VOUCHER_ACTION_TEXT = /^(áp dụng|chọn|dùng ngay|sử dụng|dùng|lấy mã|bỏ chọn|đã áp dụng|đang áp dụng|đã chọn)$/;
+    const VOUCHER_APPLIED_TEXT = /^(bỏ chọn|đã áp dụng|đang áp dụng|đã chọn)$/;
+    const VOUCHER_INELIGIBLE = /(không đủ điều kiện|chưa đủ điều kiện|chưa thỏa|chưa đạt|không áp dụng|hết hạn|hết lượt|đã hết|mua thêm)/;
+
+    function collectVoucherCards(modal) {
+        let mode = 'select';
+        let actions = [...modal.querySelectorAll(`${RADIO_SEL}, ${CHECKBOX_SEL}`)];
+        if (!actions.length) {
+            mode = 'button';
+            actions = [...modal.querySelectorAll('button, a, [role="button"]')].filter(
+                (b) => isVisible(b) && VOUCHER_ACTION_TEXT.test(norm(b.textContent))
             );
-            // Ưu tiên nút có chữ "MUA NGAY (" ở cột Thông tin đơn hàng
-            return btns.find((b) => (b.innerText || '').includes('(')) || btns[btns.length - 1];
-        }, 5000);
-
-        if (buyBtn) {
-            console.log('[AutoCPS] Bấm MUA NGAY...');
-            safeClick(buyBtn);
-        } else {
-            alert('Không tìm thấy nút MUA NGAY khả dụng. Vui lòng kiểm tra lại giỏ hàng.');
-            sessionStorage.removeItem(STATE_KEY);
         }
+        const countIn = (node) => actions.reduce((n, a) => n + (node.contains(a) ? 1 : 0), 0);
+
+        const cards = actions.map((action) => {
+            let card = action;
+            while (card.parentElement && card.parentElement !== modal && countIn(card.parentElement) === 1) {
+                card = card.parentElement;
+            }
+            const text = norm(card.innerText || card.textContent);
+            const selected =
+                mode === 'select' ? isChecked(action) : VOUCHER_APPLIED_TEXT.test(norm(action.textContent)) || isActiveLike(card);
+            const usable =
+                !isDisabledEl(action) &&
+                !isDisabledEl(card) &&
+                text.length >= 10 &&
+                !VOUCHER_INELIGIBLE.test(text) &&
+                !card.querySelector('input[type="text"], input:not([type])'); // ô nhập mã thủ công
+            return { action, card, text, selected, usable, mode };
+        });
+        return cards.filter((c) => isVisible(c.card));
     }
 
-    // BƯỚC 2: XỬ LÝ TRANG PAYMENT-INFO (/cart/payment-info)
-    async function handlePaymentInfoPage() {
-        console.log('[AutoCPS] Đang xử lý trang Thông tin thanh toán...');
-        await sleep(1000);
+    async function applyBestVoucher(report) {
+        const label = await waitFor(() => findByText(/^áp dụng mã giảm giá$/), { timeout: 4000 });
+        if (!label) {
+            log.info('Không thấy mục "Áp dụng mã giảm giá" – bỏ qua.');
+            return;
+        }
 
-        // 1. Luôn chọn "Nhận tại cửa hàng"
-        const pickupBtn = await waitFor(() => findVisibleByText('button, div, label', 'Nhận tại cửa hàng', true));
-        if (pickupBtn) {
-            safeClick(pickupBtn);
+        const OPENER_RE = /^(chọn|thay đổi|đổi mã|đổi)$/;
+        const row = closestWith(label, (a) => findByText(OPENER_RE, { root: a }), 4);
+        const opener = (row && findByText(OPENER_RE, { root: row })) || label;
+
+        const before = new Set(visibleModals());
+        if (!safeClick(opener)) return;
+        const modal = await waitFor(() => newestModal(before), { timeout: 5000 });
+        if (!modal) {
+            log.warn('Không mở được popup mã giảm giá.');
+            return;
+        }
+
+        try {
+            // Danh sách voucher thường được load qua API sau khi mở popup.
+            await waitFor(
+                () => collectVoucherCards(modal).length || /(không có|chưa có) (mã|voucher|ưu đãi)/.test(norm(modal.textContent)),
+                { timeout: 5000 }
+            );
+            await sleep(300);
+
+            const orderTotal = readAmountByLabel(/^tổng tiền hàng$/) ?? readAmountByLabel(/^tổng tiền$/) ?? 0;
+            const all = collectVoucherCards(modal);
+            const candidates = all
+                .filter((c) => c.usable)
+                .map((c) => ({ ...c, ...estimateDiscount(c.text, orderTotal) }))
+                .filter((c) => c.eligible && c.value > 0)
+                .sort((a, b) => b.value - a.value);
+
+            if (!candidates.length) {
+                log.info(`Không có voucher khả dụng (đã quét ${all.length} mục).`);
+                report.push('Voucher: không có');
+                return;
+            }
+
+            const best = candidates[0];
+            const name = best.text.slice(0, 60);
+            log.info(`Voucher tốt nhất ~${fmt(best.value)}: ${name}`, candidates);
+
+            if (best.selected) {
+                log.info('Voucher tốt nhất đã được áp dụng sẵn.');
+            } else if (best.mode === 'select') {
+                await clickToggle(best.action, best.card, true);
+            } else {
+                safeClick(best.action);
+            }
             await sleep(CONFIG.stepDelayMs);
+
+            // Chỉ bấm nút xác nhận NẰM NGOÀI các thẻ voucher (tránh bấm nhầm "Áp dụng" của voucher khác).
+            if (isVisible(modal)) {
+                const confirmRe = best.mode === 'select' ? /^(áp dụng|xác nhận|đồng ý|xong|hoàn tất)$/ : /^(xác nhận|đồng ý|xong|hoàn tất)$/;
+                const confirm = findAllByText(confirmRe, { root: modal }).find((b) => !all.some((c) => c.card.contains(b)));
+                if (confirm) {
+                    safeClick(confirm.closest('button, [role="button"]') || confirm, { trustedScope: modal });
+                    await sleep(CONFIG.stepDelayMs);
+                }
+            }
+            report.push(`Voucher ~${fmt(best.value)}`);
+        } finally {
+            await closeModal(modal);
         }
-
-        // 2. Chọn Tỉnh/Thành phố -> Quận/Huyện -> Cửa hàng ưu tiên
-        await selectDropdownByPlaceholderOrLabel('Tỉnh/Thành phố', CONFIG.province);
-        await selectDropdownByPlaceholderOrLabel('Quận/Huyện', CONFIG.district);
-        await sleep(500);
-        await selectDropdownByPlaceholderOrLabel('Cửa hàng', CONFIG.storePriority);
-
-        // 3. Kiểm tra lại mã giảm giá lần 2
-        await applyBestVoucher();
-
-        // 4. Chọn phương thức thanh toán: Ưu tiên MoMo nếu có ưu đãi, không thì chọn ưu đãi tiếp theo
-        await selectBestPaymentMethod();
-
-        // Kết thúc quy trình an toàn (dừng trước nút Đặt hàng/Thanh toán cuối)
-        sessionStorage.removeItem(STATE_KEY);
-        console.log('[AutoCPS] Hoàn tất điền tự động! Vui lòng kiểm tra lại và tự bấm Thanh toán.');
     }
 
-    async function selectBestPaymentMethod() {
-        // Mở rộng "Xem thêm" nếu có để quét hết các phương thức
-        const seeMore = findVisibleByText('button, a, div, span', 'Xem thêm', true);
-        if (seeMore) {
-            safeClick(seeMore);
-            await sleep(500);
+    /* ============================================================
+     * TRANG GIỎ HÀNG
+     * ============================================================ */
+    const EMPTY_CART_RE = /(giỏ hàng (của bạn )?(đang )?trống|chưa có sản phẩm nào|không có sản phẩm nào trong giỏ)/;
+
+    function findSelectAll() {
+        const label = findByText(/^tất cả(\s*\(\d+\))?$/, { maxLen: 30 });
+        if (!label) return null;
+        const row = closestWith(label, (a) => a.querySelector(CHECKBOX_SEL), 4);
+        return { label, cb: row ? row.querySelector(CHECKBOX_SEL) : null };
+    }
+
+    const SERVICE_RE = /(bảo hành|bảo hiểm|hóa đơn|hoá đơn|xuất vat|công ty|dịch vụ|đặc quyền)/;
+
+    /**
+     * Checkbox của các dòng sản phẩm. Phạm vi là khung chung nhỏ nhất chứa "Tất cả" và
+     * các checkbox khác; không tìm thấy khung thì trả về rỗng, KHÔNG quét cả trang.
+     */
+    function productCheckboxes(sa) {
+        if (!sa) return [];
+        const anchor = sa.cb || sa.label;
+        const scope = closestWith(anchor, (a) => a.querySelectorAll(CHECKBOX_SEL).length >= 2, 8);
+        if (!scope) return [];
+        const all = [...scope.querySelectorAll(CHECKBOX_SEL)].filter((cb) => cb !== sa.cb && !ui.contains(cb));
+        const countIn = (node) => all.reduce((n, c) => n + (node.contains(c) ? 1 : 0), 0);
+        return all.filter((cb) => {
+            // Khung riêng của checkbox: leo lên khi khung cha vẫn chỉ chứa đúng checkbox này.
+            let own = cb;
+            for (let i = 0; i < 6 && own.parentElement && own.parentElement !== scope && countIn(own.parentElement) === 1; i++) {
+                own = own.parentElement;
+            }
+            return !SERVICE_RE.test(norm(own.textContent));
+        });
+    }
+
+    function findBuyButton() {
+        const btns = [...document.querySelectorAll('button, a, [role="button"], [class*="btn"]')].filter(
+            (b) => !ui.contains(b) && isVisible(b) && !isDisabledEl(b) && /^mua ngay/.test(norm(b.textContent))
+        );
+        // Ưu tiên nút "MUA NGAY (n)" với n > 0 ở khung Thông tin đơn hàng.
+        for (const b of btns) {
+            const m = norm(b.textContent).match(/^mua ngay\s*\((\d+)\)/);
+            if (m && Number(m[1]) > 0) return { el: b, count: Number(m[1]) };
+        }
+        return null;
+    }
+
+    async function handleCart(report) {
+        const status = await step(
+            'Chờ giỏ hàng tải',
+            () =>
+                waitFor(() => (findSelectAll() ? 'ready' : findByText(EMPTY_CART_RE, { maxLen: 150 }) ? 'empty' : null)),
+            { critical: true }
+        );
+        if (status === 'empty') throw new StopError('Giỏ hàng đang trống.');
+        if (!status) throw new StopError('Không tải được giỏ hàng (chưa đăng nhập hoặc giao diện đã thay đổi).');
+
+        await step('Chọn tất cả sản phẩm', async () => {
+            const sa = findSelectAll();
+            if (sa && sa.cb && !isDisabledEl(sa.cb)) {
+                if (!(await clickToggle(sa.cb, sa.label, true))) log.warn('Không tick được "Tất cả".');
+            } else if (sa) {
+                safeClick(sa.label);
+            }
+            await sleep(CONFIG.stepDelayMs);
+
+            const fresh = findSelectAll();
+            const items = productCheckboxes(fresh);
+            const skipped = items.filter(isDisabledEl).length;
+
+            // Chỉ tick bù khi "Tất cả" thất bại; chỉ tick checkbox của dòng sản phẩm,
+            // không bao giờ đụng checkbox dịch vụ (bảo hành mở rộng, xuất hoá đơn...).
+            const selectAllOk = !!(fresh && fresh.cb && isChecked(fresh.cb));
+            if (!selectAllOk) {
+                log.warn('"Tất cả" chưa được tick, tick từng sản phẩm.');
+                for (const cb of items) {
+                    if (!isDisabledEl(cb) && !isChecked(cb)) await clickToggle(cb, null, true);
+                }
+            }
+            if (skipped) {
+                log.warn(`${skipped} sản phẩm không chọn được (hết hàng/ngừng bán).`);
+                report.push(`${skipped} SP không chọn được`);
+            }
+        });
+
+        await step('Áp mã giảm giá (giỏ hàng)', () => applyBestVoucher(report));
+
+        await step(
+            'Bấm MUA NGAY',
+            async () => {
+                const buy = await waitFor(findBuyButton, { timeout: 6000 });
+                if (!buy) throw new StopError('Nút MUA NGAY chưa khả dụng (chưa chọn được sản phẩm nào?).');
+                log.info(`Bấm MUA NGAY (${buy.count} sản phẩm)...`);
+                const fromPath = location.pathname;
+                if (!safeClick(buy.el)) throw new StopError('Không bấm được nút MUA NGAY.');
+                const moved = await waitFor(() => location.pathname !== fromPath, { timeout: CONFIG.navigationTimeoutMs });
+                if (!moved) throw new StopError('Đã bấm MUA NGAY nhưng không chuyển trang – xem thông báo trên trang.');
+            },
+            { critical: true }
+        );
+    }
+
+    /* ============================================================
+     * DROPDOWN (Tỉnh / Quận / Cửa hàng)
+     * ============================================================ */
+    const FIELD_LABELS = ['tỉnh/thành phố', 'quận/huyện', 'cửa hàng'];
+    const TRIGGER_SEL =
+        'select, [role="combobox"], input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), [class*="select"], [class*="Select"], [class*="dropdown"]';
+    const OPTION_SEL = '[role="option"], li, [class*="option"], [class*="item"]';
+
+    function locateField(labelText) {
+        const label = findByText(new RegExp(`^${escapeRe(labelText)}\\s*\\*?$`), { maxLen: 40 });
+        if (!label) return null;
+        const others = FIELD_LABELS.filter((l) => l !== labelText);
+        let node = label;
+        for (let i = 0; i < 5 && node.parentElement; i++) {
+            node = node.parentElement;
+            const t = norm(node.textContent);
+            if (others.some((l) => t.includes(l))) break; // đã leo sang field khác
+            const trigger = pickTrigger(node, label);
+            if (trigger) return { label, field: node, trigger };
+        }
+        return null;
+    }
+
+    function pickTrigger(field, label) {
+        const cands = [...field.querySelectorAll(TRIGGER_SEL)].filter(
+            (c) => c !== label && !c.contains(label) && !label.contains(c) && !/clear|close/i.test(classOf(c))
+        );
+        return (
+            cands.find((c) => c.tagName === 'SELECT') ||
+            cands.find((c) => c.getAttribute('role') === 'combobox') ||
+            cands.find((c) => c.tagName === 'INPUT' && isVisible(c)) ||
+            cands.find(isVisible) ||
+            null
+        );
+    }
+
+    function readFieldValue({ field, label, trigger }) {
+        if (trigger.tagName === 'SELECT') return trigger.selectedOptions[0]?.textContent || '';
+        const input = trigger.tagName === 'INPUT' ? trigger : field.querySelector('input:not([type="hidden"])');
+        if (input && input.value) return input.value;
+        return norm(field.textContent).replace(norm(label.textContent), '');
+    }
+
+    // Chỉ giữ phần tử option sâu nhất: bỏ thẻ bọc danh sách (vd div.select-options), vì khi quận
+    // chỉ có 1–2 cửa hàng thì text của thẻ bọc cũng ngắn và bị chọn nhầm.
+    function visibleOptions() {
+        const cands = [...document.querySelectorAll(OPTION_SEL)].filter((el) => {
+            if (ui.contains(el) || !isVisible(el)) return false;
+            const len = norm(el.textContent).length;
+            return len > 0 && len <= 150;
+        });
+        const set = new Set(cands);
+        return cands.filter((el) => ![...el.querySelectorAll(OPTION_SEL)].some((d) => set.has(d)));
+    }
+
+    function pickByPriority(options, targets) {
+        for (const target of targets) {
+            const hit = options.find((o) => fold(o.textContent).includes(fold(target)));
+            if (hit) return { el: hit, target };
+        }
+        return null;
+    }
+
+    function selectNative(select, targets, allowAny) {
+        const opts = [...select.options].filter((o) => o.value && !o.disabled);
+        let pick = pickByPriority(opts, targets);
+        if (!pick && allowAny && opts[0]) pick = { el: opts[0], target: opts[0].textContent };
+        if (!pick) return null;
+        select.value = pick.el.value;
+        select.dispatchEvent(new Event('input', { bubbles: true }));
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return norm(pick.el.textContent);
+    }
+
+    /** Trả về text của lựa chọn đã chọn, hoặc null nếu không chọn được. */
+    /**
+     * @param {string[]} targets  Danh sách tên khớp.
+     * @param {'alias'|'priority'} opts.mode  'alias': các tên đều tương đương (Quận Gò Vấp = Gò Vấp), giá trị hiện tại
+     *   khớp bất kỳ tên nào là xong. 'priority': thứ tự ưu tiên (cửa hàng), chỉ bỏ qua khi đang chọn đúng mục đầu tiên.
+     */
+    async function selectDropdown(labelText, targets, { timeout = CONFIG.waitTimeoutMs, allowAny = false, mode = 'alias' } = {}) {
+        const found = await waitFor(() => locateField(labelText), { timeout });
+        if (!found) {
+            log.warn(`Không thấy ô "${labelText}".`);
+            return null;
         }
 
-        // Tìm tất cả các lựa chọn thanh toán (thường đi kèm radio button)
-        const radios = Array.from(document.querySelectorAll('input[type="radio"], [role="radio"]')).filter(
-            (r) => r.offsetParent !== null
+        const current = readFieldValue(found);
+        if (matchesAny(current, mode === 'priority' ? targets.slice(0, 1) : targets)) {
+            log.info(`"${labelText}" đã là "${current}".`);
+            return current;
+        }
+
+        // Ô phụ thuộc (Quận phụ thuộc Tỉnh) có thể disabled trong lúc load.
+        await waitFor(() => !isDisabledEl(found.trigger), { timeout: 4000 });
+
+        if (found.trigger.tagName === 'SELECT') return selectNative(found.trigger, targets, allowAny);
+
+        const before = new Set(visibleOptions());
+        safeClick(found.trigger);
+        const opened = await waitFor(() => visibleOptions().some((o) => !before.has(o)), { timeout: 4000 });
+        if (!opened) {
+            log.warn(`Dropdown "${labelText}" không mở / không có lựa chọn.`);
+            pressEscape();
+            return null;
+        }
+        await sleep(300); // chờ list load đủ (có thể đến từ API)
+
+        const options = visibleOptions().filter((o) => !before.has(o) && !found.label.contains(o));
+        let pick = pickByPriority(options, targets);
+        if (!pick && allowAny && options[0]) pick = { el: options[0], target: norm(options[0].textContent) };
+        if (!pick) {
+            log.warn(`"${labelText}": không có lựa chọn ưu tiên. Có:`, options.map((o) => norm(o.textContent)));
+            pressEscape();
+            return null;
+        }
+
+        const chosen = norm(pick.el.textContent);
+        safeClick(pick.el);
+        const ok = await waitFor(
+            () => {
+                const f = locateField(labelText);
+                return f && matchesAny(readFieldValue(f), [pick.target]);
+            },
+            { timeout: 3000 }
+        );
+        if (!ok) log.warn(`Đã click "${chosen}" cho "${labelText}" nhưng chưa xác nhận được giá trị.`);
+        await sleep(CONFIG.stepDelayMs);
+        return chosen;
+    }
+
+    /* ============================================================
+     * TRANG PAYMENT-INFO
+     * ============================================================ */
+    async function selectPickup() {
+        const tab = await waitFor(() => findByText(/^nhận tại cửa hàng$/), { timeout: 5000 });
+        if (!tab) {
+            log.warn('Không thấy lựa chọn "Nhận tại cửa hàng".');
+            return;
+        }
+        const clickable = tab.closest('button, [role="tab"], [role="radio"], label, a') || tab;
+        if (isActiveLike(clickable) || locateField('cửa hàng')) {
+            log.info('Đang ở chế độ Nhận tại cửa hàng.');
+            return;
+        }
+        safeClick(clickable);
+        await waitFor(() => locateField('tỉnh/thành phố') || isActiveLike(clickable), { timeout: 4000 });
+        await sleep(CONFIG.stepDelayMs);
+    }
+
+    const KNOWN_METHODS = [
+        /^thanh toán tại cửa hàng$/, /^chuyển khoản/, /^vnpay$/, /^momo$/, /^qua thẻ/, /^zalopay$/,
+        /^shopeepay$/, /^kredivo$/, /^fundiin$/, /^trả góp/, /^apple pay$/, /^samsung pay$/, /^onepay$/,
+    ];
+    const PROMO_RE = /(giảm|hoàn tiền|hoàn \d|cashback|nhập ưu đãi|ưu đãi tại cổng|khuyến mãi|voucher|tặng)/;
+
+    function collectPaymentMethods(section) {
+        let markers = [...section.querySelectorAll(RADIO_SEL)];
+        const byRadio = markers.length >= 2;
+        if (!byRadio) {
+            markers = KNOWN_METHODS.map((re) => findByText(re, { root: section, maxLen: 60 })).filter(Boolean);
+        }
+        const countIn = (node) => markers.reduce((n, m) => n + (node.contains(m) ? 1 : 0), 0);
+
+        return markers.map((marker) => {
+            let item = marker;
+            while (item.parentElement && item.parentElement !== section && countIn(item.parentElement) === 1) {
+                item = item.parentElement;
+            }
+            const radio = byRadio ? marker : null;
+            const raw = item.innerText || item.textContent || '';
+            const text = norm(raw);
+            const name = (raw.split('\n').find((l) => l.trim()) || '').trim();
+            return {
+                item,
+                radio,
+                name,
+                text,
+                // Không đủ/vượt hạn mức (vd ví trả sau) thì trang khoá phương thức đó.
+                disabled: isDisabledEl(item) || isDisabledEl(radio) || /(không khả dụng|tạm ngưng|bảo trì)/.test(text),
+                isPreferred: CONFIG.preferredPayment.test(text),
+                hasPromo: PROMO_RE.test(text),
+                selected: byRadio ? isChecked(marker) : isActiveLike(item),
+            };
+        });
+    }
+
+    async function selectPaymentMethod(report) {
+        const heading = await waitFor(() => findByText(/^chọn phương thức thanh toán$/), { timeout: 5000 });
+        if (!heading) {
+            log.warn('Không thấy mục "Chọn phương thức thanh toán".');
+            return;
+        }
+        const section = closestWith(heading, (a) => /momo|vnpay|chuyển khoản/.test(norm(a.textContent)), 5);
+        if (!section) {
+            log.warn('Không xác định được khung phương thức thanh toán.');
+            return;
+        }
+
+        const more = findByText(/^xem thêm$/, { root: section });
+        if (more) {
+            safeClick(more);
+            await sleep(600);
+        }
+
+        const total = readAmountByLabel(/^tổng tiền$/) ?? 0;
+        const methods = collectPaymentMethods(section).map((m) => ({
+            ...m,
+            value: m.hasPromo ? estimateDiscount(m.text, total).value : 0,
+        }));
+        log.info('Phương thức thanh toán:', methods.map((m) => `${m.name} | ưu đãi=${m.hasPromo} ~${fmt(m.value)}`));
+        if (!methods.length) {
+            log.warn('Không đọc được danh sách phương thức thanh toán.');
+            return;
+        }
+
+        // 1) MoMo có ưu đãi  2) phương thức khác có ưu đãi lớn nhất  3) (tuỳ chọn) MoMo
+        const usable = methods.filter((m) => !m.disabled);
+        const disabled = methods.filter((m) => m.disabled);
+        if (disabled.length) log.info('Bỏ qua phương thức bị khoá:', disabled.map((m) => m.name));
+
+        const promos = usable.filter((m) => m.hasPromo);
+        let chosen =
+            promos.find((m) => m.isPreferred) ||
+            [...promos].sort((a, b) => b.value - a.value)[0] ||
+            (CONFIG.fallbackToPreferredPayment ? usable.find((m) => m.isPreferred) : null);
+
+        if (!chosen) {
+            log.info('Không có phương thức nào có ưu đãi – để bạn tự chọn.');
+            report.push('Thanh toán: tự chọn');
+            return;
+        }
+        if (chosen.selected) {
+            log.info(`"${chosen.name}" đã được chọn sẵn.`);
+        } else {
+            const ok = chosen.radio
+                ? await clickToggle(chosen.radio, chosen.item, true)
+                : safeClick(chosen.item) && !!(await waitFor(() => isActiveLike(chosen.item), { timeout: 2000 }));
+            if (!ok) log.warn(`Có thể chưa chọn được "${chosen.name}", vui lòng kiểm tra.`);
+        }
+        report.push(`Thanh toán: ${chosen.name}`);
+    }
+
+    async function handlePayment(report) {
+        await step(
+            'Chờ trang thanh toán tải',
+            async () => {
+                const ok = await waitFor(
+                    () => findByText(/^chọn hình thức nhận hàng$/) || findByText(/^chọn phương thức thanh toán$/)
+                );
+                if (!ok) throw new StopError('Trang thanh toán chưa tải xong hoặc giao diện đã thay đổi.');
+            },
+            { critical: true }
         );
 
-        const methods = radios.map((radio) => {
-            const container = radio.closest('label, div[class*="payment"], div[class*="method"], li') || radio.parentElement;
-            const text = (container?.innerText || '').trim();
-            const lower = text.toLowerCase();
-            const hasPromo = CONFIG.promoKeywords.some((kw) => lower.includes(kw));
-            const isMomo = lower.includes(CONFIG.preferredPayment.toLowerCase());
-            return { radio, container, text, hasPromo, isMomo };
-        });
+        await step('Chọn Nhận tại cửa hàng', selectPickup);
 
-        // Ưu tiên 1: MoMo có ưu đãi
-        let chosen = methods.find((m) => m.isMomo && m.hasPromo);
-
-        // Ưu tiên 2: Phương thức khác có ưu đãi
-        if (!chosen) {
-            chosen = methods.find((m) => m.hasPromo);
-        }
-
-        // Fallback: MoMo (dù không ghi ưu đãi)
-        if (!chosen) {
-            chosen = methods.find((m) => m.isMomo);
-        }
-
-        if (chosen) {
-            console.log(`[AutoCPS] Chọn phương thức thanh toán: ${chosen.text.split('\n')[0]}`);
-            safeClick(chosen.container || chosen.radio);
+        const province = await step('Chọn Tỉnh/Thành phố', () => selectDropdown('tỉnh/thành phố', CONFIG.province));
+        const district = province && (await step('Chọn Quận/Huyện', () => selectDropdown('quận/huyện', CONFIG.district)));
+        if (district) {
+            // Ô "Cửa hàng" chỉ xuất hiện khi quận có cửa hàng còn hàng.
+            const store = await step('Chọn cửa hàng', () =>
+                selectDropdown('cửa hàng', CONFIG.storePriority, {
+                    timeout: 6000,
+                    allowAny: CONFIG.allowAnyStoreFallback,
+                    mode: 'priority',
+                })
+            );
+            report.push(store ? `Cửa hàng: ${store}` : 'Cửa hàng: CHƯA CHỌN');
         } else {
-            console.log('[AutoCPS] Không tìm thấy phương thức thanh toán có ưu đãi.');
+            report.push('Địa điểm: CHƯA CHỌN');
+        }
+
+        await step('Áp mã giảm giá (lần 2)', () => applyBestVoucher(report));
+        await step('Chọn phương thức thanh toán', () => selectPaymentMethod(report));
+    }
+
+    /* ============================================================
+     * TRẠNG THÁI (sessionStorage, có TTL)
+     * ============================================================ */
+    const State = {
+        read() {
+            try {
+                const s = JSON.parse(sessionStorage.getItem(STATE_KEY) || 'null');
+                if (!s || typeof s !== 'object' || Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs) {
+                    if (s) this.clear();
+                    return null;
+                }
+                s.visits = s.visits || {};
+                return s;
+            } catch (_) {
+                return null; // JSON hỏng / storage bị chặn
+            }
+        },
+        write(s) {
+            try {
+                sessionStorage.setItem(STATE_KEY, JSON.stringify({ ...s, updatedAt: Date.now() }));
+            } catch (e) {
+                log.warn('Không ghi được sessionStorage', e);
+            }
+        },
+        clear() {
+            try {
+                sessionStorage.removeItem(STATE_KEY);
+            } catch (_) { /* ignore */ }
+        },
+    };
+
+    function getRoute(path = location.pathname) {
+        const p = path.replace(/\/+$/, '') || '/';
+        if (p === '/cart') return 'cart';
+        if (p === '/cart/payment-info') return 'payment';
+        if (p.startsWith('/cart/')) return 'cart-other';
+        return 'other';
+    }
+
+    /* ============================================================
+     * RUNNER
+     * ============================================================ */
+    // Bước không quan trọng lỗi thì log và đi tiếp; bước critical lỗi thì dừng toàn bộ.
+    async function step(name, fn, { critical = false } = {}) {
+        checkAbort();
+        ui.status(`${name}…`);
+        log.debug('>>', name);
+        try {
+            return await fn();
+        } catch (e) {
+            if (e instanceof AbortError || e instanceof StopError || critical) throw e;
+            log.warn(`Bước "${name}" lỗi, bỏ qua:`, e);
+            return null;
         }
     }
 
-    // Điều hướng theo trang hiện tại
-    async function runAutomation() {
-        const path = window.location.pathname;
-        if (path.includes('/cart/payment-info')) {
-            await handlePaymentInfoPage();
-        } else if (path.includes('/cart')) {
-            await handleCartPage();
-        } else {
-            // Đang ở trang sản phẩm/trang chủ -> bấm vào nút Giỏ hàng
-            const cartLink = findVisibleByText('a, button, div', 'Giỏ hàng');
-            if (cartLink) safeClick(cartLink);
-            else window.location.href = 'https://cellphones.com.vn/cart';
+    let rerunRequested = false;
+    let runTimer = null;
+
+    function scheduleRun(delay = 800) {
+        clearTimeout(runTimer);
+        runTimer = setTimeout(() => {
+            run().catch((e) => log.error('Lỗi ngoài dự kiến', e)); // không bao giờ để promise reject lơ lửng
+        }, delay);
+    }
+
+    async function run() {
+        if (currentCtrl) {
+            rerunRequested = true;
+            return;
         }
-    }
+        const state = State.read();
+        if (!state) return;
 
-    // Tạo nút nổi kích hoạt thủ công ở góc dưới phải
-    function injectTriggerButton() {
-        if (document.getElementById('cps-auto-btn')) return;
-        const btn = document.createElement('button');
-        btn.id = 'cps-auto-btn';
-        btn.innerText = '⚡ Auto Thanh Toán';
-        Object.assign(btn.style, {
-            position: 'fixed',
-            bottom: '20px',
-            right: '20px',
-            zIndex: '999999',
-            padding: '10px 16px',
-            backgroundColor: '#d70018',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '8px',
-            fontWeight: 'bold',
-            cursor: 'pointer',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
-        });
+        const route = getRoute();
+        const report = [];
+        currentCtrl = new AbortController();
+        ui.setRunning(true);
 
-        btn.addEventListener('click', () => {
-            sessionStorage.setItem(STATE_KEY, '1');
-            runAutomation();
-        });
+        try {
+            state.visits[route] = (state.visits[route] || 0) + 1;
+            if (state.visits[route] > CONFIG.maxVisitsPerRoute) {
+                throw new StopError('Phát hiện vòng lặp chuyển trang – đã dừng để an toàn.');
+            }
+            State.write(state);
 
-        document.body.appendChild(btn);
-    }
-
-    // Theo dõi chuyển trang trong SPA (Vue/Nuxt không reload trang khi chuyển từ /cart sang /payment-info)
-    let lastPath = window.location.pathname;
-    setInterval(() => {
-        injectTriggerButton();
-        if (window.location.pathname !== lastPath) {
-            lastPath = window.location.pathname;
-            if (sessionStorage.getItem(STATE_KEY) === '1') {
-                setTimeout(runAutomation, 1000);
+            switch (route) {
+                case 'other':
+                    if (state.navigatedToCart) throw new StopError('Bị chuyển khỏi giỏ hàng (có thể cần đăng nhập).');
+                    State.write({ ...state, navigatedToCart: true });
+                    ui.status('Đang mở giỏ hàng…');
+                    location.assign(`${location.origin}/cart`);
+                    return;
+                case 'cart':
+                    await handleCart(report);
+                    State.write(State.read() || state); // giữ trạng thái để chạy tiếp ở payment-info
+                    ui.status('Đang chuyển sang trang thanh toán…');
+                    return;
+                case 'payment':
+                    await handlePayment(report);
+                    State.clear();
+                    ui.status(`✅ Xong – hãy kiểm tra lại & TỰ bấm thanh toán. ${report.join(' · ')}`, 'ok');
+                    log.info('Hoàn tất:', report);
+                    return;
+                default:
+                    throw new StopError(`Không hỗ trợ trang ${location.pathname}.`);
+            }
+        } catch (e) {
+            State.clear();
+            if (e instanceof AbortError) {
+                ui.status('⏹ Đã dừng.', 'warn');
+            } else if (e instanceof StopError) {
+                log.warn(e.message);
+                ui.status(`⚠️ ${e.message}`, 'warn');
+            } else {
+                log.error(e);
+                ui.status(`❌ Lỗi: ${e && e.message ? e.message : e}`, 'error');
+            }
+        } finally {
+            currentCtrl = null;
+            ui.setRunning(false);
+            if (rerunRequested) {
+                rerunRequested = false;
+                if (State.read()) scheduleRun();
             }
         }
-    }, 600);
+    }
 
-    // Tự chạy tiếp nếu trang vừa reload khi đang ở trạng thái chạy
-    window.addEventListener('load', () => {
-        injectTriggerButton();
-        if (sessionStorage.getItem(STATE_KEY) === '1') {
-            setTimeout(runAutomation, 1200);
+    function start() {
+        if (currentCtrl) return;
+        State.write({ startedAt: Date.now(), visits: {}, navigatedToCart: false });
+        scheduleRun(0);
+    }
+
+    function stop() {
+        clearTimeout(runTimer);
+        State.clear();
+        if (currentCtrl) currentCtrl.abort();
+        else ui.status('⏹ Đã dừng.', 'warn');
+    }
+
+    /* ============================================================
+     * GIAO DIỆN (chỉ dùng textContent, không innerHTML)
+     * ============================================================ */
+    const ui = (() => {
+        let root = null;
+        let btn = null;
+        let statusEl = null;
+        let running = false;
+        const COLORS = { info: '#333', ok: '#0a7d32', warn: '#a15c00', error: '#c00' };
+
+        function render() {
+            if (!btn) return;
+            btn.textContent = running ? '⏹ Dừng' : '⚡ Auto Thanh Toán';
+            btn.style.backgroundColor = running ? '#555' : '#d70018';
         }
-    });
+
+        return {
+            contains: (el) => !!root && !!el && root.contains(el),
+            ensure() {
+                if (root && root.isConnected) return;
+                if (!document.body) return;
+                root = document.createElement('div');
+                root.id = 'cps-auto-root';
+                Object.assign(root.style, {
+                    position: 'fixed', bottom: '20px', right: '20px', zIndex: '2147483647',
+                    display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px',
+                    maxWidth: '340px', fontFamily: 'system-ui, sans-serif', fontSize: '13px',
+                });
+                statusEl = document.createElement('div');
+                Object.assign(statusEl.style, {
+                    display: 'none', background: '#fff', borderRadius: '8px', padding: '8px 10px',
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.2)', lineHeight: '1.4',
+                });
+                btn = document.createElement('button');
+                btn.type = 'button';
+                Object.assign(btn.style, {
+                    padding: '10px 16px', color: '#fff', border: 'none', borderRadius: '8px',
+                    fontWeight: 'bold', cursor: 'pointer', boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
+                });
+                btn.addEventListener('click', (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    running ? stop() : start();
+                });
+                root.append(statusEl, btn);
+                document.body.appendChild(root);
+                render();
+            },
+            setRunning(v) {
+                running = v;
+                render();
+            },
+            status(msg, level = 'info') {
+                this.ensure();
+                if (!statusEl) return;
+                statusEl.textContent = msg;
+                statusEl.style.color = COLORS[level] || COLORS.info;
+                statusEl.style.display = msg ? 'block' : 'none';
+            },
+        };
+    })();
+
+    /* ============================================================
+     * KHỞI ĐỘNG
+     * ============================================================ */
+    // Nuxt/Vue chuyển trang không reload => theo dõi pathname.
+    let lastPath = location.pathname;
+    setInterval(() => {
+        try {
+            ui.ensure();
+            if (location.pathname !== lastPath) {
+                lastPath = location.pathname;
+                if (State.read()) {
+                    if (currentCtrl) rerunRequested = true;
+                    else scheduleRun();
+                }
+            }
+        } catch (e) {
+            log.error('Watcher lỗi', e);
+        }
+    }, 500);
+
+    ui.ensure();
+    // Trang vừa reload giữa chừng (vd: chuyển /cart -> /cart/payment-info bằng full reload).
+    if (State.read()) scheduleRun(1200);
 })();
