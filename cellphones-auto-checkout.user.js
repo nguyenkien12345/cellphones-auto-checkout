@@ -174,14 +174,25 @@
     /* ============================================================
      * TIỆN ÍCH DOM
      * ============================================================ */
+    // === Kiểm tra phần tử có đang thực sự hiển thị trên màn hình không (tránh click nhầm nút bị ẩn bằng CSS hoặc đã bị xoá khỏi DOM) ===
     const isVisible = (el) => {
+        // - !el.isConnected: Phần tử đã bị gỡ khỏi trang (DOM)
+        // - !el.getClientRects().length: Phần tử không chiếm bất kỳ vùng vẽ nào trên màn hình (vd chính nó hoặc thẻ cha bị display: none)
         if (!el || !el.isConnected || !el.getClientRects().length) return false;
         const st = getComputedStyle(el);
+        // - Kiểm tra lại CSS thực tế để loại trường hợp phần tử vẫn chiếm chỗ nhưng bị ẩn bằng visibility: hidden hoặc display: none
         return st.visibility !== 'hidden' && st.display !== 'none';
     };
 
+    // === Lấy chuỗi class của phần tử một cách an toàn (luôn trả về string, tránh lỗi với phần tử null hoặc SVG) ===
+    // VD: <div class="btn active"> -> "btn active"; phần tử không có class hoặc null -> ""
+    // - Dùng el.getAttribute('class') thay vì el.className vì với thẻ <svg>, el.className là object (SVGAnimatedString) chứ không phải chuỗi, dễ gây lỗi khi test regex
     const classOf = (el) => (el && el.getAttribute && el.getAttribute('class')) || '';
 
+    // === Kiểm tra phần tử có đang bị vô hiệu hoá (disabled) không qua thuộc tính HTML, ARIA hoặc tên class ===
+    // - el.disabled === true: bắt các thẻ form chuẩn (<button>, <input>, <select> có thuộc tính disabled)
+    // - el.getAttribute('aria-disabled') === 'true': bắt các nút/item custom (<div>, <a>) khai báo khoá bằng chuẩn ARIA
+    // - /(^|[\s_-])(is-)?disabled($|[\s_-])/ → bắt các class dạng disabled, is-disabled, btn-disabled, item_disabled (không phân biệt hoa thường), đồng thời tránh khớp nhầm từ ghép khác (như undisabled)
     const isDisabledEl = (el) =>
         !!el &&
         (el.disabled === true ||
@@ -199,11 +210,19 @@
     const CHECKBOX_SEL = 'input[type="checkbox"], [role="checkbox"]';
     const RADIO_SEL = 'input[type="radio"], [role="radio"]';
 
+    // === Kiểm tra checkbox/radio (cả thẻ <input> chuẩn lẫn custom dùng role/ARIA) có đang được tick chọn không ===
+    // VD: <input type="checkbox" checked> hoặc <div role="radio" aria-checked="true"> -> true
+    // - Thẻ <input> thì đọc trực tiếp thuộc tính .checked, còn component custom (dùng <div>/<span> gắn role="checkbox" hoặc role="radio") thì đọc aria-checked="true"
     const isChecked = (ctrl) =>
         ctrl.tagName === 'INPUT' ? ctrl.checked : ctrl.getAttribute('aria-checked') === 'true';
 
+    // === Biến từ khoá `q` (chuỗi hoặc RegExp) thành hàm kiểm tra khớp text `(t) => boolean`; `exact = true` yêu cầu khớp chính xác toàn chuỗi ===
+    // VD 1: toMatcher("momo", false)("ví momo") -> true;
+    // VD 2: toMatcher("momo", true)("ví momo") -> false;
+    // VD 3: toMatcher(/^momo/)("momo") -> true;
     const toMatcher = (q, exact) => {
         if (q instanceof RegExp) return (t) => q.test(t);
+
         const k = norm(q);
         return exact ? (t) => t === k : (t) => t.includes(k);
     };
