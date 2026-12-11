@@ -114,21 +114,45 @@
     // - Nhóm 2 (triệu|tr\b|k\b|nghìn|ngàn|đ|₫|vnđ|vnd) → bắt đơn vị tiền; \b sau tr và k giúp không bắt nhầm chữ cái đầu của từ khác. \b chỉ coi chữ cái không dấu (a–z, 0–9, _) là "chữ". (VD "10 trang" hay "10 km")
     const MONEY_SRC = String.raw`(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(triệu|tr\b|k\b|nghìn|ngàn|đ|₫|vnđ|vnd)`;
 
+    // === Quy đổi cặp (chuỗi số, đơn vị tiền) sang giá trị số nguyên tính theo đồng (VNĐ) ===
+    // VD 1: moneyToNumber("1,5", "triệu") -> 1500000;
+    // VD 2: moneyToNumber("200", "k") -> 200000;
+    // VD 3: moneyToNumber("500.000", "đ") -> 500000;
     function moneyToNumber(numStr, unit) {
         const u = norm(unit);
+        // + Với triệu/tr hoặc k/nghìn/ngàn, đổi dấu , sang . rồi parseFloat nhân 1e6 hoặc 1e3;
+        // - VD: "1,5 triệu" → đổi thành "1.5" → parseFloat("1.5") * 1e6 = 1500000. Nếu dùng parseInt("1.5") thì bị chặt mất .5, chỉ còn 1 → sai thành 1000000
         if (u === 'triệu' || u === 'tr') return parseFloat(numStr.replace(',', '.')) * 1e6;
+
         if (u === 'k' || u === 'nghìn' || u === 'ngàn') return parseFloat(numStr.replace(',', '.')) * 1e3;
+
+        // + Còn đơn vị đ/vnđ thì xoá sạch dấu phân cách hàng nghìn (. / ,) rồi parseInt
         return parseInt(numStr.replace(/[.,]/g, ''), 10);
     }
 
+    // === Tìm tất cả các mốc tiền xuất hiện trong chuỗi, trả về mảng { index, value } (vị trí và số tiền quy đổi ra VNĐ) ===
+    // VD: moneyMatches("Giảm 100k đơn từ 2 triệu") -> [{ index: 5, value: 100000 }, { index: 17, value: 2000000 }]
     function moneyMatches(text) {
+        // + Phải dùng matchAll(new RegExp(MONEY_SRC, 'giu')) thay vì matchAll(MONEY_SRC) vì lý do như sau:
+        // + Thiếu cờ i và u: MONEY_SRC là một chuỗi (String), không phải RegExp. Nếu viết matchAll(MONEY_SRC), JavaScript sẽ tự ngầm tạo new RegExp(MONEY_SRC, 'g') — tức là chỉ có cờ g, mất đi:
+        // - u (unicode): giúp engine regex xử lý chuẩn các ký tự Unicode/tiếng Việt như triệu, đ, ₫
+        // - i (ignoreCase): không phân biệt hoa/thường (dù norm(text) đã lowercase sẵn, vẫn giữ cho an toàn khi tái sử dụng)
         return [...norm(text).matchAll(new RegExp(MONEY_SRC, 'giu'))]
             .map((m) => ({ index: m.index, value: moneyToNumber(m[1], m[2]) }))
+            // - Lọc bỏ kết quả không hợp lệ
             .filter((m) => Number.isFinite(m.value));
     }
 
+    // === Lấy giá trị của mốc tiền đầu tiên tìm thấy trong chuỗi, hoặc trả về null nếu không có ===
     const firstMoney = (text) => moneyMatches(text)[0]?.value ?? null;
 
+    // === Tìm vị trí xuất hiện cuối cùng (gần cuối chuỗi nhất) trong danh sách từ khoá words, trả về -1 nếu không khớp từ nào ===
+    // VD 1: lastIndexOfAny("giảm 10% tối đa ", ["tối đa", "đơn từ"]) -> 9;
+    // VD 2: lastIndexOfAny("abc", ["giảm", "tặng"]) -> -1;
+    // - Dùng để xác định từ khoá nào đứng gần nhất ngay trước một mốc tiền (số index càng lớn thì càng gần số tiền đó), giúp phân biệt số tiền thuộc về "giảm", "tối đa" hay "đơn từ"
+    // + Tại sao phải có dấu ... (spread)? Vì Math.max chỉ nhận các số rời nhau, không nhận mảng:
+    // - Math.max([9, 0, -1]) → NaN ❌
+    // - Math.max(...[9, 0, -1]) tương đương Math.max(9, 0, -1) → 9 ✅
     const lastIndexOfAny = (s, words) => Math.max(...words.map((w) => s.lastIndexOf(w)));
 
     /**
@@ -276,7 +300,10 @@
      * ============================================================ */
     let currentCtrl = null;
 
+    // === Kiểm tra người dùng đã bấm nút "Dừng" chưa; nếu rồi thì ném AbortError để thoát ngay khỏi chuỗi thao tác hiện tại ===
+    // VD: Đang chờ tìm nút trong waitFor() hoặc chuẩn bị sang step() mới mà user bấm Dừng -> nhảy thẳng vào catch(AbortError)
     function checkAbort() {
+        // - Khi bấm nút ⏹ Dừng, hàm stop() gọi currentCtrl.abort(), làm cờ currentCtrl.signal.aborted đổi thành true. checkAbort() đứng gác ở đầu mỗi bước/vòng lặp để cắt ngang quy trình ngay lập tức thay vì chạy tiếp bước sau
         if (currentCtrl && currentCtrl.signal.aborted) throw new AbortError();
     }
 
@@ -388,9 +415,12 @@
         return false;
     }
 
+    // === Giả lập thao tác bấm phím Esc trên phần tử đang focus để đóng popup/dropdown đang mở ===
+    // VD: Không tìm thấy nút X trên modal voucher hoặc dropdown không có chi nhánh phù hợp -> bắn Esc để tự đóng lại
     function pressEscape() {
         const target = document.activeElement || document.body;
         for (const type of ['keydown', 'keyup']) {
+            // - Bắn đủ cặp keydown rồi keyup với key: 'Escape', keyCode: 27 và bubbles: true (cho sự kiện nổi bọt lên document/window) để khớp được với cả listener mới lẫn thư viện UI cũ
             target.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
         }
     }
@@ -401,8 +431,14 @@
     const MODAL_SEL =
         '[role="dialog"], [aria-modal="true"], .modal, [class*="modal"], [class*="Modal"], [class*="popup"], [class*="Popup"], [class*="drawer"]';
 
+    // === Lấy danh sách các popup/modal thật đang hiển thị trên trang (bỏ qua UI của script, tooltip nhỏ hoặc khung rỗng không có nút bấm) ===
+    // VD: popup chọn mã giảm giá đang mở -> nằm trong kết quả; toast thông báo nhỏ hoặc nút nổi của script -> bị loại
     function visibleModals() {
         return [...document.querySelectorAll(MODAL_SEL)].filter(
+            // - !ui.contains(m): loại trừ giao diện nổi của chính script (#cps-auto-root)
+            // - isVisible(m): chỉ lấy modal đang thực sự hiển thị trên màn hình
+            // - m.getBoundingClientRect().height > 80: loại các thanh thông báo nhỏ, tooltip, hoặc overlay chưa bung nội dung
+            // - m.querySelector('button, [role="button"], input'): đảm bảo bên trong có ít nhất 1 nút bấm hoặc ô nhập (đúng đặc trưng của popup tương tác như modal chọn voucher, tránh nhận nhầm banner/ảnh popup trang trí)
             (m) => !ui.contains(m) && isVisible(m) && m.getBoundingClientRect().height > 80 && m.querySelector('button, [role="button"], input')
         );
     }
