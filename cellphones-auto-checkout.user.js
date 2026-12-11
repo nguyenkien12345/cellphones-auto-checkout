@@ -256,19 +256,69 @@
     /**
      * Tìm các phần tử SÂU NHẤT có text khớp. Bản cũ trả về phần tử đầu tiên
      * (thường là div bọc cả trang) => querySelector bên trong lấy nhầm checkbox/nút.
+     * - q: chuỗi hoặc RegExp cần tìm
+     * - root = document.body: vùng DOM cần quét (VD truyền modal để chỉ tìm trong popup)
+     * - selector = '*': giới hạn loại thẻ cần quét (mặc định quét mọi thẻ)
+     * - exact = false: true = khớp đúng toàn bộ chữ, false = chỉ cần chứa chữ
+     * - visible = true: chỉ lấy phần tử đang hiển thị trên màn hình.
+     * - maxLen = 200: giới hạn độ dài text tối đa để tránh quét các khung chứa nội dung quá lớn
      */
     function findAllByText(q, { root = document.body, selector = '*', exact = false, visible = true, maxLen = 200 } = {}) {
         if (!root) return [];
+
+        // - toMatcher: luôn trả về hàm (không bao giờ trả true/false), lưu vào biến match
+        // VD: const match = toMatcher("momo", false);
+        // - Lúc này match thực chất chính là:
+        // function match(t) {
+        //     return t.includes("momo");
+        // }
         const match = toMatcher(q, exact);
+
         const out = [];
+
         for (const el of root.querySelectorAll(selector)) {
+            // - Bỏ qua thẻ <script>, <style> và giao diện nổi của chính script
             if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || ui.contains(el)) continue;
+
             const raw = el.textContent || '';
+
+            // - Nếu text gốc dài quá 600 ký tự (như <div> bọc cả trang) thì bỏ qua luôn, đỡ tốn công chạy normalize/replace. Nhân 3 để trừ hao trường hợp text thật ngắn nhưng có nhiều khoảng trắng/xuống dòng thụt lề HTML
+            // - Vì raw là text chưa dọn khoảng trắng/xuống dòng từ HTML
+            // - VD: một đoạn text sạch chỉ dài 180 ký tự (hợp lệ vì <= 200), nhưng vì HTML thụt lề nhiều tab, dấu cách, \n nên raw.length lên tới 300 ký tự
+            // - Nếu so ngay raw.length > 200 thì đoạn text hợp lệ đó sẽ bị loại oan trước khi kịp gọi norm()
+            // - Nên lấy ngưỡng dự phòng gấp 3 lần (maxLen * 3 = 600): vừa đủ rộng để không loại oan thẻ bị nhiều khoảng trắng thừa, vừa đủ chặt để cắt phăng các thẻ bọc to hàng nghìn ký tự
             if (raw.length > maxLen * 3) continue;
+
             const t = norm(raw);
+
+            // - Chuẩn hoá text rồi kiểm tra: không rỗng, không vượt maxLen, và phải khớp match(t)
             if (!t || t.length > maxLen || !match(t)) continue;
+
+            // - Nếu bất kỳ thẻ con trực tiếp nào của el cũng khớp match, nghĩa là el chỉ là thẻ cha bọc ngoài → bỏ el, để vòng lặp tự lấy thẻ con sâu hơn
+            //<div class="box">             <!-- (1) -->
+            //  <button class="btn">        <!-- (2) -->
+            //    <span>Áp dụng</span>      <!-- (3) -->
+            //  </button>
+            //</div>
+
+            // - Vòng lặp querySelectorAll('*') sẽ lần lượt đi qua cả 3 thẻ (vì cả 3 thẻ đều có textContent là "Áp dụng")
+            // 1) Khi el là <div class="box">:
+            // - el.children = [<button>]
+            // - Kiểm tra con: <button> có text "áp dụng" → khớp match → .some(...) ra true → continue (BỎ <div>)
+
+            // 2) Khi el là <button class="btn">:
+            // - el.children = [<span>]
+            // - Kiểm tra con: <span> có text "áp dụng" → khớp match → .some(...) ra true → continue (BỎ <button>).
+
+            // 3) Khi el là <span>Áp dụng</span>:
+            // - el.children = [] (không có thẻ con nào nữa)
+            // - [].some(...) ra false → không bị continue → LẤY <span> cho vào out!
+
+            // => Kết quả: Thay vì trả về cả 3 thẻ [<div>, <button>, <span>], hàm chỉ trả về đúng 1 thẻ sâu nhất [<span>Áp dụng</span>]
             if ([...el.children].some((c) => match(norm(c.textContent)))) continue;
+
             if (visible && !isVisible(el)) continue;
+
             out.push(el);
         }
         return out;
