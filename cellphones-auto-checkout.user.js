@@ -325,11 +325,44 @@
         return out;
     }
 
+    // === Lấy phần tử đầu tiên khớp chữ/regex q (tiện ích bọc gọn findAllByText, trả về null nếu không tìm thấy) ===
     const findByText = (q, opts) => findAllByText(q, opts)[0] || null;
 
+    // === Leo ngược từ chính el lên tối đa maxDepth cấp thẻ cha, trả về thẻ đầu tiên thoả điều kiện pred(node) ===
+    // - Giống el.closest(selector) của trình duyệt, nhưng mạnh hơn ở chỗ thay vì chỉ lọc theo CSS selector, bạn truyền vào hàm kiểm tra tuỳ ý pred(n) (vd: "chứa checkbox", "chứa số tiền", "chứa chữ MoMo")
+    // - Hãy tưởng tượng DOM như cây phả hệ, và closestWith giống như bạn đứng ở một thẻ con (el), rồi đi từng bậc lên cha → ông → cố... để hỏi từng người câu hỏi pred(n) — gặp ai trả lời "có" (truthy) đầu tiên thì chốt người đó và dừng ngay
+    //  <div class="cart">                 <!-- bậc 3 (cố) -->
+    //      <div class="row">                <!-- bậc 2 (ông)  <-- có chứa checkbox! -->
+    //          <input type="checkbox" />
+    //          <div class="text-wrap">        <!-- bậc 1 (cha) -->
+    //              <span>Tất cả (2)</span>      <!-- bậc 0 (chính el) -->
+    //          </div>
+    //      </div>
+    //  </div>
+
+    // - Ví dụ cụ thể từ HTML → từng vòng lặp
+
+    // VD: closestWith(
+    //    spanEl, // el: điểm bắt đầu (<span>)
+    //    (a) => a.querySelector('input[type="checkbox"]'), // pred: câu hỏi "có chứa checkbox không?"
+    //    4 // maxDepth: leo tối đa 4 bậc
+    // )
+
+    // Vòng i	Thẻ n đang đứng	            Gọi pred(n) (có checkbox bên trong không?)	    Hành động
+    // i = 0	<span>Tất cả (2)</span>	    null (Không)	                                Leo lên cha: n = n.parentElement
+    // i = 1	<div class="text-wrap">	    null (Không)	                                Leo lên cha: n = n.parentElement
+    // i = 2	<div class="row">	        <input type="checkbox"> (CÓ!)	                return <div class="row"> và dừng luôn!
+    // => Nó không thèm leo tiếp lên <div class="cart"> nữa
+    // => Nếu leo hết maxDepth bậc mà vẫn không thấy? Vòng for kết thúc (hoặc n thành null vì hết thẻ cha) → hàm trả về null
+    // => Tóm lại 1 câu: closestWith(el, pred, maxDepth) = "Từ el, leo ngược lên tối đa maxDepth thẻ cha, trả về thẻ cha gần nhất thoả điều kiện pred."
     function closestWith(el, pred, maxDepth = 5) {
         let n = el;
+        // - i = 0 kiểm tra chính el trước, sau đó mỗi vòng n = n.parentElement leo lên 1 cấp (tối đa maxDepth cấp để không leo tuốt lên <body>)
+        // - Dấu phẩy , ở phần 3 không phải thêm phần thứ 4, mà là toán tử dấu phẩy (comma operator) — cho phép viết nhiều lệnh cập nhật chạy cùng lúc sau mỗi vòng lặp
+        // - Viết gộp vào phần 3 giúp đỡ phải viết n = n.parentElement ở cuối thân vòng lặp, và kể cả khi có continue thì n vẫn tự nhảy lên thẻ cha
+        // - Nó tương đương hoàn toàn với cách viết quen thuộc: for (let i = 0; n && i <= maxDepth; i++)
         for (let i = 0; n && i <= maxDepth; i++, n = n.parentElement) {
+        //  [Phần 1]    [Phần 2]                 [Phần 3]
             try {
                 if (pred(n)) return n;
             } catch (e) {
