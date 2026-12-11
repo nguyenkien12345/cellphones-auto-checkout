@@ -145,7 +145,7 @@
 
     // === Lấy giá trị của mốc tiền đầu tiên tìm thấy trong chuỗi, hoặc trả về null nếu không có ===
     // VD 1: firstMoney("Tổng tiền: 15.990.000đ") -> 15990000;
-    // VD 1: firstMoney("Miễn phí") -> null;
+    // VD 2: firstMoney("Miễn phí") -> null;
     const firstMoney = (text) => moneyMatches(text)[0]?.value ?? null;
 
     // === Tìm vị trí xuất hiện cuối cùng (gần cuối chuỗi nhất) trong danh sách từ khoá words, trả về -1 nếu không khớp từ nào ===
