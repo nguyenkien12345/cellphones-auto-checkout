@@ -358,7 +358,7 @@
     function closestWith(el, pred, maxDepth = 5) {
         let n = el;
         // - i = 0 kiểm tra chính el trước, sau đó mỗi vòng n = n.parentElement leo lên 1 cấp (tối đa maxDepth cấp để không leo tuốt lên <body>)
-        // - Dấu phẩy , ở phần 3 không phải thêm phần thứ 4, mà là toán tử dấu phẩy (comma operator) — cho phép viết nhiều lệnh cập nhật chạy cùng lúc sau mỗi vòng lặp
+        // - Dấu phẩy , ở phần 3 không phải thêm phần thứ 4, mà là toán tử dấu phẩy (comma operator) — cho phép viết nhiều lệnh cập nhật chạy cùng lúc sau mỗi vòng lặp (i++ xong rồi n = n.parentElement)
         // - Viết gộp vào phần 3 giúp đỡ phải viết n = n.parentElement ở cuối thân vòng lặp, và kể cả khi có continue thì n vẫn tự nhảy lên thẻ cha
         // - Nó tương đương hoàn toàn với cách viết quen thuộc: for (let i = 0; n && i <= maxDepth; i++)
         for (let i = 0; n && i <= maxDepth; i++, n = n.parentElement) {
