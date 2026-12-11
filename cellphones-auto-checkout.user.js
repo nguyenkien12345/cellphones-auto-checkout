@@ -294,6 +294,7 @@
             // - Chuẩn hoá text rồi kiểm tra: không rỗng, không vượt maxLen, và phải khớp match(t)
             if (!t || t.length > maxLen || !match(t)) continue;
 
+            // - Giả sử trang web có đoạn HTML này và bạn đang tìm chữ "áp dụng" (match = (t) => t.includes("áp dụng")):
             // - Nếu bất kỳ thẻ con trực tiếp nào của el cũng khớp match, nghĩa là el chỉ là thẻ cha bọc ngoài → bỏ el, để vòng lặp tự lấy thẻ con sâu hơn
             //<div class="box">             <!-- (1) -->
             //  <button class="btn">        <!-- (2) -->
@@ -308,11 +309,11 @@
 
             // 2) Khi el là <button class="btn">:
             // - el.children = [<span>]
-            // - Kiểm tra con: <span> có text "áp dụng" → khớp match → .some(...) ra true → continue (BỎ <button>).
+            // - Kiểm tra con: <span> có text "áp dụng" → khớp match → .some(...) ra true → continue (BỎ <button>)
 
             // 3) Khi el là <span>Áp dụng</span>:
             // - el.children = [] (không có thẻ con nào nữa)
-            // - [].some(...) ra false → không bị continue → LẤY <span> cho vào out!
+            // - [].some(...) ra false → không bị continue → lấy <span> cho vào out!
 
             // => Kết quả: Thay vì trả về cả 3 thẻ [<div>, <button>, <span>], hàm chỉ trả về đúng 1 thẻ sâu nhất [<span>Áp dụng</span>]
             if ([...el.children].some((c) => match(norm(c.textContent)))) continue;
