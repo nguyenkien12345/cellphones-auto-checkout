@@ -372,11 +372,34 @@
         return null;
     }
 
+    // === Tìm nhãn khớp với re (VD: "Tổng tiền hàng"), rồi leo lên thẻ cha cùng hàng để đọc ra con số tiền nằm cạnh nhãn đó (dạng số nguyên VNĐ) ===
+    // VD: readAmountByLabel(/^tổng tiền hàng$/)
+    // <div class="order-summary">
+    //      <div class="summary-row">                 <!-- bậc 1 (cha của label) -->
+    //          <span>Tổng tiền hàng</span>           <!-- bậc 0 (chính là label) -->
+    //          <strong>15.990.000đ</strong>
+    //      </div>
+    // </div>
     function readAmountByLabel(re) {
+        // - Tìm phần tử sâu nhất trên trang khớp /^tổng tiền hàng$/ (giới hạn text ≤ 60 ký tự cho nhanh)
+        // - Kết quả: label = <span>Tổng tiền hàng</span>
         const label = findByText(re, { maxLen: 60 });
         if (!label) return null;
+
+        // - Lấy nội dung chuẩn hoá của nhãn
+        // - labelText = "tổng tiền hàng"
         const labelText = norm(label.textContent);
-        const rest = (a) => norm(a.textContent).replace(labelText, '');
+
+        // - Tạo hàm phụ rest(a): truyền vào một thẻ a, nó lấy toàn bộ text của a rồi xoá bỏ phần chữ của nhãn (labelText) đi, chỉ giữ lại phần chữ còn lại trong thẻ a
+        // - Đảm bảo chỉ đọc tiền ở phần giá trị bên cạnh, không bị dính chữ (hoặc số, nếu có) nằm trong chính nhãn
+        // Vd:
+        // rest(<span>Tổng tiền hàng</span>) → "" (rỗng)
+        // rest(<div class="summary-row">...) → " 15.990.000đ"
+        // const rest = (a) => norm(a.textContent).replace(labelText, '');
+
+        // Leo ngược từ label lên tối đa 3 cấp thẻ cha, tìm thẻ đầu tiên mà rest(a) có chứa một mốc tiền:
+        // - Bậc 0 (<span>): rest ra "" → firstMoney("") là null → leo tiếp
+        // - Bậc 1 (<div class="summary-row">): rest ra " 15.990.000đ" → firstMoney(" 15.990.000đ") ra 15990000 (!= null) → Chốt row = <div class="summary-row">!
         const row = closestWith(label, (a) => firstMoney(rest(a)) != null, 3);
         return row ? firstMoney(rest(row)) : null;
     }
