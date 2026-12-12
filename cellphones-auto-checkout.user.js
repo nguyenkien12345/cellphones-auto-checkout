@@ -395,7 +395,7 @@
         // Vd:
         // rest(<span>Tổng tiền hàng</span>) → "" (rỗng)
         // rest(<div class="summary-row">...) → " 15.990.000đ"
-        // const rest = (a) => norm(a.textContent).replace(labelText, '');
+        const rest = (a) => norm(a.textContent).replace(labelText, '');
 
         // Leo ngược từ label lên tối đa 3 cấp thẻ cha, tìm thẻ đầu tiên mà rest(a) có chứa một mốc tiền:
         // - Bậc 0 (<span>): rest ra "" → firstMoney("") là null → leo tiếp
