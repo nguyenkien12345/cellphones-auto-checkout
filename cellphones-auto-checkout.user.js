@@ -552,9 +552,38 @@
         );
     }
 
+    // === Tìm popup mới xuất hiện sau khi click (so với danh sách before chụp trước đó) và chọn thẻ bọc ngoài cùng của popup đó ===
     function newestModal(before) {
+        // - Trước khi bấm nút mở popup voucher, script chụp lại các modal đang có sẵn vào before = new Set(visibleModals()) (VD popup chat hỗ trợ, banner khuyến mãi...)
+        // - Sau khi bấm nút, dòng này lấy danh sách các modal hiện tại rồi loại bỏ những cái đã có trong before → fresh chỉ còn lại các thẻ modal vừa mới xuất hiện
         const fresh = visibleModals().filter((m) => !before.has(m));
-        // Lấy phần tử ngoài cùng trong các modal mới (tránh chỉ lấy phần header).
+        // Vấn đề: Một popup thật trên web thường có nhiều thẻ lồng nhau cùng khớp MODEL_SEL ([class*="modal"]):
+        // <div class="voucher-modal">            <!-- (1) Ngoài cùng -->
+        //  <div class="modal-header">...</div>  <!-- (2) Con bên trong -->
+        //  <div class="modal-content">...</div> <!-- (3) Con bên trong -->
+        // </div>
+
+        // - Lúc này fresh chứa cả 3 thẻ [(1), (2), (3)]. Nếu lấy nhầm (2) thì bên trong không có danh sách voucher!
+        // - Cách lọc: Tìm thẻ m đầu tiên mà không có thẻ o nào khác trong fresh bao bọc lấy nó (o !== m && o.contains(m))
+
+        // - m1 = <div class="voucher-modal">
+        // - m2 = <div class="modal-header">
+        // - m3 = <div class="modal-content">
+
+        // - Còn o (viết tắt của other — phần tử khác) cũng chính là từng phần tử trong mảng fresh (m1, m2, m3), được đem ra so sánh cặp đôi với m (giống 2 vòng for lồng nhau)
+        // - Vòng ngoài fresh.find((m) => ...): chọn ứng viên m để kiểm tra.
+        // - Vòng trong fresh.some((o) => o !== m && o.contains(m)): hỏi từng thằng o trong fresh: "Ê o (khác m), mày có đang bọc lấy m không?"
+
+        // + Xét m = m2 (modal-header):
+        // - So với o = m1: m1 !== m2 và m1.contains(m2) → true! (Có thằng bọc lấy m2 → m2 không phải ngoài cùng → bỏ)
+
+        // + Xét m = m1 (voucher-modal):
+        // - So với o = m1: o !== m là false (bỏ qua chính mình)
+        // - So với o = m2: m2.contains(m1) → false
+        // - So với o = m3: m3.contains(m1) → false
+        // → Không có o nào bọc lấy m1 (some ra false, đảo dấu ! thành true) → Chốt lấy m1
+
+        // - Ngược với findAllByText lấy thẻ sâu nhất, thì newestModal lấy thẻ ngoài cùng để ôm trọn cả header, danh sách voucher lẫn nút Xác nhận/Đóng bên trong
         return fresh.find((m) => !fresh.some((o) => o !== m && o.contains(m))) || null;
     }
 
