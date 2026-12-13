@@ -436,17 +436,28 @@
     const rawSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     async function waitFor(fn, { timeout = CONFIG.waitTimeoutMs, interval = 250 } = {}) {
+        // - Tính sẵn mốc thời gian hết hạn
         const end = Date.now() + timeout;
+
+        // - Vòng lặp vô hạn (tương đương while (true), chỉ thoát ra khi có kết quả, hết giờ, hoặc bị người dùng dừng
         for (; ;) {
+            // - Kiểm tra ngay đầu mỗi vòng xem người dùng đã bấm ⏹ Dừng chưa → nếu rồi thì ném AbortError thoát ngay
             checkAbort();
+
             let res = null;
+
             try {
                 res = fn();
             } catch (e) {
                 log.debug('waitFor predicate lỗi', e);
             }
+
             if (res) return res;
+
+            // - Đã quá thời gian timeout mà vẫn chưa có kết quả → bỏ cuộc và trả về null
             if (Date.now() >= end) return null;
+
+            // - Nghỉ interval rồi quay lại đầu vòng lặp hỏi fn() tiếp (dùng sleep nên nếu bấm ⏹ Dừng đúng lúc đang nghỉ, nó cũng huỷ ngay lập tức chứ không đợi hết interval)
             await sleep(interval);
         }
     }
