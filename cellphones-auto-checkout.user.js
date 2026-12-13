@@ -588,18 +588,31 @@
         return fresh.find((m) => !fresh.some((o) => o !== m && o.contains(m))) || null;
     }
 
+    // === Đóng popup modal theo 3 cách dự phòng: bấm nút close (aria/class) -> bấm nút chữ "Đóng/×/✕" -> bấm Esc ===
     async function closeModal(modal) {
         if (!modal || !isVisible(modal)) return;
+
         const closeBtn = [
             ...modal.querySelectorAll('[aria-label*="close" i], [aria-label*="đóng" i], [class*="close"], [class*="Close"]'),
         ].find(isVisible);
+
+        // - Quét các thẻ có aria-label chứa "close" / "đóng" (cờ i = không phân biệt hoa thường) hoặc class chứa "close" / "Close", rồi lấy nút đầu tiên đang hiển thị (.find(isVisible)). Có thì safeClick(closeBtn)
         if (closeBtn) safeClick(closeBtn);
         else {
+            // - Tìm trong modal phần tử có chữ chính xác là "đóng", "×" hoặc "✕". Có thì safeClick(textBtn)
             const textBtn = findByText(/^(đóng|×|✕)$/, { root: modal });
-            if (textBtn) safeClick(textBtn);
-            else pressEscape();
+            if (textBtn) {
+                safeClick(textBtn);
+            }
+            else {
+                pressEscape();
+            }
         }
+
+        // - Tại sao dùng rawSleep mà không dùng sleep? Vì closeModal được gọi trong finally của applyBestVoucher. Nếu người dùng vừa bấm ⏹ Dừng, 
+        // sleep sẽ ném AbortError ngay lập tức khiến việc chờ đóng popup bị đứt giữa chừng; còn rawSleep bỏ qua tín hiệu abort để dọn dẹp cho trọn vẹn
         for (let i = 0; i < 8 && isVisible(modal); i++) await rawSleep(150);
+
         if (isVisible(modal)) {
             pressEscape();
             log.warn('Popup có thể vẫn đang mở, vui lòng tự đóng.');
