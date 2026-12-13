@@ -439,7 +439,7 @@
         // - Tính sẵn mốc thời gian hết hạn
         const end = Date.now() + timeout;
 
-        // - Vòng lặp vô hạn (tương đương while (true), chỉ thoát ra khi có kết quả, hết giờ, hoặc bị người dùng dừng
+        // - Vòng lặp vô hạn (tương đương while (true)), chỉ thoát ra khi có kết quả, hết giờ, hoặc bị người dùng dừng
         for (; ;) {
             // - Kiểm tra ngay đầu mỗi vòng xem người dùng đã bấm ⏹ Dừng chưa → nếu rồi thì ném AbortError thoát ngay
             checkAbort();
