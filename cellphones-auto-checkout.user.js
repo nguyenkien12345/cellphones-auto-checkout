@@ -847,21 +847,54 @@
 
     /**
      * Checkbox của các dòng sản phẩm. Phạm vi là khung chung nhỏ nhất chứa "Tất cả" và
-     * các checkbox khác; không tìm thấy khung thì trả về rỗng, KHÔNG quét cả trang.
+     * các checkbox khác; không tìm thấy khung thì trả về rỗng, không quét cả trang.
+     * 
+     * - sa là viết tắt của Select All — chính là object { label, cb } trả về từ hàm findSelectAll()
      */
+    // VD
+    //  <div class="cart-list">                                         <!-- scope (chứa 3 checkbox) -->
+    //      <div><input id="all" type="checkbox"> Tất cả</div>
+    //      <div class="product-card">                                  <!-- chứa 2 checkbox trong `all` -> dừng leo ở dưới đây -->
+    //          <div class="product-row">                               <!-- own của cb1 (chứa 1 cb): "iPhone 16 Pro" -> Giữ ✅ -->
+    //              <input id="cb1" type="checkbox"> iPhone 16 Pro
+    //          </div>
+    //          <div class="warranty-row">                              <!-- own của cb2 (chứa 1 cb): "Bảo hành mở rộng" -> Loại ❌ -->
+    //              <input id="cb2" type="checkbox"> Bảo hành mở rộng 12 tháng
+    //          </div>
+    //      </div>
+    //  </div>
+
+    // Kết quả: [ <input id="cb1"> ] (chỉ lấy đúng sản phẩm, không tick nhầm gói bảo hành)
     function productCheckboxes(sa) {
         if (!sa) return [];
+
+        // - sa.label → thẻ chữ "Tất cả (n)"
+        // - sa.cb → ô checkbox "Tất cả" đi kèm
         const anchor = sa.cb || sa.label;
+
+        // - Từ nút "Tất cả" (anchor), leo lên tối đa 8 cấp tìm khung giỏ hàng nhỏ nhất chứa ít nhất 2 checkbox ("Tất cả" + ít nhất 1 sản phẩm).
+        // Không thấy thì trả [] luôn (không quét cả trang)
         const scope = closestWith(anchor, (a) => a.querySelectorAll(CHECKBOX_SEL).length >= 2, 8);
         if (!scope) return [];
+
+        // - Lấy toàn bộ checkbox bên trong scope, trừ chính checkbox "Tất cả" và UI của script
         const all = [...scope.querySelectorAll(CHECKBOX_SEL)].filter((cb) => cb !== sa.cb && !ui.contains(cb));
+        // - Hàm đếm xem bên trong thẻ node đang chứa bao nhiêu checkbox thuộc danh sách all
         const countIn = (node) => all.reduce((n, c) => n + (node.contains(c) ? 1 : 0), 0);
+
+        // - Tìm khung riêng own của từng cb rồi loại checkbox dịch vụ
         return all.filter((cb) => {
-            // Khung riêng của checkbox: leo lên khi khung cha vẫn chỉ chứa đúng checkbox này.
+            // - Từ cb, leo lên tối đa 6 cấp thẻ cha, miễn là thẻ cha vẫn chưa chạm scope và chỉ chứa đúng 1 mình cb (countIn(own.parentElement) === 1)
             let own = cb;
+            // - own.parentElement: Phải còn thẻ cha phía trên (phòng trường hợp lên tới đỉnh <html> bị null)
+            // - own.parentElement !== scope: Không được leo chạm vào khung tổng scope của cả giỏ hàng (vì scope chứa cả chữ "Tất cả" và các phần khác ngoài dòng sản phẩm)
+            // - countIn(own.parentElement) === 1: (điều kiện quan trọng nhất) → Thẻ cha chỉ được chứa đúng 1 checkbox duy nhất (là chính cb)
+            // Nếu thẻ cha chứa ≥ 2 checkbox nghĩa là đã leo sang khung chung bọc cả sản phẩm khác hoặc cả dòng bảo hành bên cạnh → dừng ngay, giữ own ở đúng ranh giới riêng của cb để đọc own.textContent không bị dính chữ của checkbox khác
             for (let i = 0; i < 6 && own.parentElement && own.parentElement !== scope && countIn(own.parentElement) === 1; i++) {
                 own = own.parentElement;
             }
+
+            // - Nếu text có chữ "bảo hành", "hoá đơn", "dịch vụ"... thì loại bỏ
             return !SERVICE_RE.test(norm(own.textContent));
         });
     }
