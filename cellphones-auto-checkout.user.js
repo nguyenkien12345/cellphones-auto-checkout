@@ -155,16 +155,12 @@
 
     // === Lấy giá trị của mốc tiền đầu tiên tìm thấy trong chuỗi, hoặc trả về null nếu không có ===
     // VD 1: firstMoney("Tổng tiền: 15.990.000đ") -> 15990000;
-    // VD 2: firstMoney("Miễn phí") -> null;
     const firstMoney = (text) => moneyMatches(text)[0]?.value ?? null;
 
     // === Tìm vị trí xuất hiện cuối cùng (gần cuối chuỗi nhất) trong danh sách từ khoá words, trả về -1 nếu không khớp từ nào ===
     // VD 1: lastIndexOfAny("giảm 10% tối đa ", ["tối đa", "đơn từ"]) -> 9;
-    // VD 2: lastIndexOfAny("abc", ["giảm", "tặng"]) -> -1;
     // - Dùng để xác định từ khoá nào đứng gần nhất ngay trước một mốc tiền (số index càng lớn thì càng gần số tiền đó), giúp phân biệt số tiền thuộc về "giảm", "tối đa" hay "đơn từ"
-    // + Tại sao phải có dấu ... (spread)? Vì Math.max chỉ nhận các số rời nhau, không nhận mảng:
-    // - Math.max([9, 0, -1]) → NaN ❌
-    // - Math.max(...[9, 0, -1]) tương đương Math.max(9, 0, -1) → 9 ✅
+    // + Tại sao phải có dấu ... (spread)? Vì Math.max chỉ nhận các số rời nhau, không nhận mảng
     const lastIndexOfAny = (s, words) => Math.max(...words.map((w) => s.lastIndexOf(w)));
 
     /**
@@ -249,15 +245,10 @@
     const RADIO_SEL = 'input[type="radio"], [role="radio"]';
 
     // === Kiểm tra checkbox/radio (cả thẻ <input> chuẩn lẫn custom dùng role/ARIA) có đang được tick chọn không ===
-    // VD: <input type="checkbox" checked> hoặc <div role="radio" aria-checked="true"> -> true
-    // - Thẻ <input> thì đọc trực tiếp thuộc tính .checked, còn component custom (dùng <div>/<span> gắn role="checkbox" hoặc role="radio") thì đọc aria-checked="true"
     const isChecked = (ctrl) =>
         ctrl.tagName === 'INPUT' ? ctrl.checked : ctrl.getAttribute('aria-checked') === 'true';
 
     // === Biến từ khoá `q` (chuỗi hoặc RegExp) thành hàm kiểm tra khớp text `(t) => boolean`; `exact = true` yêu cầu khớp chính xác toàn chuỗi ===
-    // VD 1: toMatcher("momo", false)("ví momo") -> true;
-    // VD 2: toMatcher("momo", true)("ví momo") -> false;
-    // VD 3: toMatcher(/^momo/)("momo") -> true;
     const toMatcher = (q, exact) => {
         if (q instanceof RegExp) return (t) => q.test(t);
 
@@ -334,7 +325,7 @@
         return out;
     }
 
-    // === Lấy phần tử đầu tiên khớp chữ/regex q (tiện ích bọc gọn findAllByText, trả về null nếu không tìm thấy) ===
+    // === Lấy phần tử đầu tiên khớp chữ/regex q ===
     const findByText = (q, opts) => findAllByText(q, opts)[0] || null;
 
     // === Leo ngược từ chính el lên tối đa maxDepth cấp thẻ cha, trả về thẻ đầu tiên thoả điều kiện pred(node) ===
@@ -413,7 +404,6 @@
     let currentCtrl = null;
 
     // === Kiểm tra người dùng đã bấm nút "Dừng" chưa; nếu rồi thì ném AbortError để thoát ngay khỏi chuỗi thao tác hiện tại ===
-    // VD: Đang chờ tìm nút trong waitFor() hoặc chuẩn bị sang step() mới mà user bấm Dừng -> nhảy thẳng vào catch(AbortError)
     function checkAbort() {
         if (currentCtrl && currentCtrl.signal.aborted) throw new AbortError();
     }
@@ -456,7 +446,6 @@
 
             if (res) return res;
 
-            // - Đã quá thời gian timeout mà vẫn chưa có kết quả → bỏ cuộc và trả về null
             if (Date.now() >= end) return null;
 
             // - Nghỉ interval rồi quay lại đầu vòng lặp hỏi fn() tiếp (dùng sleep nên nếu bấm ⏹ Dừng đúng lúc đang nghỉ, nó cũng huỷ ngay lập tức chứ không đợi hết interval)
