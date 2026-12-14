@@ -205,7 +205,7 @@
         };
     }
 
-    // === Định dạng số tiền sang chuỗi VNĐ dễ đọc có dấu chấm phân cách hàng nghìn (VD: 500000 -> 500.000) ===
+    // === Định dạng số tiền sang chuỗi VNĐ dễ đọc có dấu chấm phân cách hàng nghìn (VD: 500000 -> 500.000đ) ===
     // - Math.round(n) → làm tròn thành số nguyên (tránh dính số lẻ thập phân khi tính giảm theo %, VD: 199999.999 → 200000)
     // - toLocaleString('vi-VN') → thêm dấu chấm phân cách hàng nghìn theo chuẩn Việt Nam (VD: 200000 → 200.000)
     const fmt = (n) => `${Math.round(n).toLocaleString('vi-VN')}đ`;
@@ -298,7 +298,6 @@
             // - Vì raw là text chưa dọn khoảng trắng/xuống dòng từ HTML
             // - VD: một đoạn text sạch chỉ dài 180 ký tự (hợp lệ vì <= 200), nhưng vì HTML thụt lề nhiều tab, dấu cách, \n nên raw.length lên tới 300 ký tự
             // - Nếu so ngay raw.length > 200 thì đoạn text hợp lệ đó sẽ bị loại oan trước khi kịp gọi norm()
-            // - Nên lấy ngưỡng dự phòng gấp 3 lần (maxLen * 3 = 600): vừa đủ rộng để không loại oan thẻ bị nhiều khoảng trắng thừa, vừa đủ chặt để cắt phăng các thẻ bọc to hàng nghìn ký tự
             if (raw.length > maxLen * 3) continue;
 
             const t = norm(raw);
@@ -306,7 +305,6 @@
             if (!t || t.length > maxLen || !match(t)) continue;
 
             // - Giả sử trang web có đoạn HTML này và bạn đang tìm chữ "áp dụng" (match = (t) => t.includes("áp dụng")):
-            // - Nếu bất kỳ thẻ con trực tiếp nào của el cũng khớp match, nghĩa là el chỉ là thẻ cha bọc ngoài → bỏ el, để vòng lặp tự lấy thẻ con sâu hơn
             //<div class="box">             <!-- (1) -->
             //  <button class="btn">        <!-- (2) -->
             //    <span>Áp dụng</span>      <!-- (3) -->
