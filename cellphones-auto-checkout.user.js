@@ -509,7 +509,7 @@
         }
     }
 
-    // === Tick (hoặc bỏ tick) checkbox/radio có kiểm chứng: thử click lần lượt từ chính ô input -> label bọc/liên kết -> khung chứa cho tới khi trạng thái đổi đúng ===
+    // === Tick (hoặc bỏ tick) checkbox/radio có kiểm chứng: thử click lần lượt từ chính ô input -> label bọc/liên kết -> khung chứa cho tới khi trạng thái đổi đúng wantChecked ===
     async function clickToggle(ctrl, container, wantChecked = true) {
         if (isChecked(ctrl) === wantChecked) return true;
 
@@ -521,7 +521,7 @@
         // 4) container => khung thẻ chứa do nơi gọi truyền vào (vd cả thẻ voucher hoặc cả dòng MoMo)
         // 5) ctrl => phương án cuối: thử click thẳng vào chính ctrl dù nó đang ẩn
         const candidates = [
-            isVisible(ctrl) ? ctrl : null, 
+            isVisible(ctrl) ? ctrl : null,
             ctrl.closest('label'),
             ctrl.labels && ctrl.labels[0],
             container,
