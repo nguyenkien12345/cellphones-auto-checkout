@@ -815,9 +815,30 @@
      * ============================================================ */
     const EMPTY_CART_RE = /(giỏ hàng (của bạn )?(đang )?trống|chưa có sản phẩm nào|không có sản phẩm nào trong giỏ)/;
 
+    // === Tìm nhãn "Tất cả" và ô checkbox chọn tất cả ở đầu danh sách giỏ hàng. Hàm này vừa dùng để kiểm tra giỏ hàng đã tải xong chưa, vừa dùng để lấy checkbox cần tick ===
+    // VD:
+    // <div class="cart-select-all">         <!-- bậc 1 (row: có chứa checkbox!) -->
+    //  <input type="checkbox" />            <!-- cb -->
+    //  <span>Tất cả (3)</span>              <!-- bậc 0 (label) -->
+    // </div>
+
+    // 1) label = <span>Tất cả (3)</span>
+    // 2) closestWith leo từ <span> (bậc 0: không có checkbox) → lên <div class="cart-select-all"> (bậc 1: thấy <input type="checkbox">) → chốt row = <div class="cart-select-all">
+
+    // Kết quả Output:
+    // {
+    //   label: <span>Tất cả (3)</span>,
+    //   cb: <input type="checkbox" />
+    // }
     function findSelectAll() {
+        // - ^tất cả → bắt buộc bắt đầu bằng "tất cả"
+        // - (\s*\(\d+\))? → phần tuỳ chọn (? = có cũng được, không có cũng được): khoảng trắng (nếu có) + dấu ngoặc đơn chứa số lượng sản phẩm
+        // - Khớp được: "Tất cả", "Tất cả (2)", "Tất cả(10)"
+        // - Không khớp: "Tất cả sản phẩm", "Xem tất cả"
         const label = findByText(/^tất cả(\s*\(\d+\))?$/, { maxLen: 30 });
         if (!label) return null;
+
+        // - Từ thẻ label, leo ngược lên tối đa 4 cấp thẻ cha để tìm khung dòng gần nhất (row) có chứa ô checkbox (input[type="checkbox"] hoặc [role="checkbox"])
         const row = closestWith(label, (a) => a.querySelector(CHECKBOX_SEL), 4);
         return { label, cb: row ? row.querySelector(CHECKBOX_SEL) : null };
     }
