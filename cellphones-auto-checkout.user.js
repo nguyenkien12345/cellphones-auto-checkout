@@ -914,13 +914,28 @@
     }
 
     function selectNative(select, targets, allowAny) {
+        // - Lấy danh sách các <option> hợp lệ: bỏ qua option placeholder rỗng (VD <option value="">-- Chọn cửa hàng --</option>) và các option đang bị disabled
         const opts = [...select.options].filter((o) => o.value && !o.disabled);
+
+        // - Tìm option khớp theo đúng thứ tự ưu tiên trong targets
         let pick = pickByPriority(opts, targets);
-        if (!pick && allowAny && opts[0]) pick = { el: opts[0], target: opts[0].textContent };
+
+        if (!pick && allowAny && opts[0]) {
+            pick = { 
+                el: opts[0],
+                target: opts[0].textContent
+            };
+        }
+
         if (!pick) return null;
+
         select.value = pick.el.value;
+
+        // - Lý do: Trong Vue/Nuxt/React, nếu chỉ gán select.value = ... bằng JS thì framework không biết giá trị đã đổi (nên sẽ không gọi API load danh sách Quận/Huyện hay Cửa hàng phụ thuộc);
+        // bắn 2 sự kiện này để kích hoạt reactive giống hệt như người dùng tự chọn bằng tay
         select.dispatchEvent(new Event('input', { bubbles: true }));
         select.dispatchEvent(new Event('change', { bubbles: true }));
+
         return norm(pick.el.textContent);
     }
 
@@ -1159,25 +1174,41 @@
     };
 
     function getRoute(path = location.pathname) {
+        // - Xoá hết các dấu / thừa ở cuối đường dẫn (VD: "/cart///" → "/cart"). Riêng trang chủ "/" sau khi xoá sẽ thành "", nên || '/' giữ lại thành "/"
         const p = path.replace(/\/+$/, '') || '/';
+
         if (p === '/cart') return 'cart';
+
         if (p === '/cart/payment-info') return 'payment';
+
+        // - Các trang con khác trong luồng checkout như trang thanh toán cổng/đặt hàng thành công → dừng ngay bằng StopError, không tự động điều hướng về /cart làm hỏng đơn
         if (p.startsWith('/cart/')) return 'cart-other';
+
         return 'other';
     }
 
     /* ============================================================
      * RUNNER
      * ============================================================ */
-    // Bước không quan trọng lỗi thì log và đi tiếp; bước critical lỗi thì dừng toàn bộ.
+    // === Bọc thực thi 1 bước trong quy trình: kiểm tra dừng, cập nhật trạng thái UI và phân loại xử lý lỗi ===
     async function step(name, fn, { critical = false } = {}) {
         checkAbort();
+
+        // - Hiển thị tên bước đang chạy lên ô trạng thái nổi (VD "Chọn cửa hàng…")
         ui.status(`${name}…`);
+
         log.debug('>>', name);
+
         try {
+            // - Chạy hàm xử lý của bước đó và trả kết quả ra ngoài
             return await fn();
         } catch (e) {
-            if (e instanceof AbortError || e instanceof StopError || critical) throw e;
+            // - Dừng toàn bộ (throw e): Khi gặp AbortError (user bấm Dừng), StopError (lỗi dừng có chủ đích như giỏ trống), hoặc bước được đánh dấu critical: true (như "Chờ giỏ hàng tải", "Bấm MUA NGAY" — hỏng bước này thì các bước sau vô nghĩa)
+            if (e instanceof AbortError || e instanceof StopError || critical) {
+                throw e;
+            }
+
+            // - Bỏ qua và đi tiếp: Với các bước phụ (critical: false, mặc định) như "Áp mã giảm giá" hay "Chọn phương thức thanh toán", lỡ web đổi DOM gây lỗi vặt ở bước đó thì script chỉ ghi cảnh báo rồi vẫn chạy tiếp các bước còn lại thay vì sập giữa chừng
             log.warn(`Bước "${name}" lỗi, bỏ qua:`, e);
             return null;
         }
