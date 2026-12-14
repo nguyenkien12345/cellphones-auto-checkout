@@ -509,20 +509,36 @@
         }
     }
 
-    // Tick checkbox/radio có kiểm chứng: thử input -> label -> khung chứa cho tới khi trạng thái đổi.
+    // === Tick (hoặc bỏ tick) checkbox/radio có kiểm chứng: thử click lần lượt từ chính ô input -> label bọc/liên kết -> khung chứa cho tới khi trạng thái đổi đúng ===
     async function clickToggle(ctrl, container, wantChecked = true) {
         if (isChecked(ctrl) === wantChecked) return true;
+
+        // + Tại sao phải có danh sách candidates thay vì chỉ click ctrl?
+        // - Nhiều web hiện đại (Vue/Nuxt) hay ẩn thẻ <input type="checkbox|radio"> thật đi rồi vẽ ô tick giả bằng <label> hoặc <div> bên ngoài. Click trúng 1 chỗ có thể không ăn, nên hàm chuẩn bị 5 ứng viên theo thứ tự ưu tiên:
+        // 1) isVisible(ctrl) ? ctrl : null => chính thẻ ctrl (nếu đang hiện)
+        // 2) ctrl.closest('label') => thẻ <label> bọc bên ngoài ctrl
+        // 3) ctrl.labels && ctrl.labels[0] => thẻ <label for="..."> liên kết qua id (kể cả khi nằm ngang hàng, không bọc ctrl)
+        // 4) container => khung thẻ chứa do nơi gọi truyền vào (vd cả thẻ voucher hoặc cả dòng MoMo)
+        // 5) ctrl => phương án cuối: thử click thẳng vào chính ctrl dù nó đang ẩn
         const candidates = [
-            isVisible(ctrl) ? ctrl : null,
+            isVisible(ctrl) ? ctrl : null, 
             ctrl.closest('label'),
             ctrl.labels && ctrl.labels[0],
             container,
             ctrl,
         ].filter(Boolean);
+
+        // - new Set(candidates): lọc trùng (vd ctrl đã nằm ở #1 rồi thì không thử lại ở #5)
         for (const c of new Set(candidates)) {
+            // - Click từng ứng viên (khi tới chính ctrl, truyền force: true để vẫn thử click kể cả khi có class giả disabled)
             safeClick(c, { force: c === ctrl });
-            if (await waitFor(() => isChecked(ctrl) === wantChecked, { timeout: 1500 })) return true;
+
+            // - Chờ tối đa 1.5s xem trạng thái thật sự đã đổi chưa; đổi rồi thì trả về true ngay lập tức, chưa đổi thì thử ứng viên tiếp theo
+            if (await waitFor(() => isChecked(ctrl) === wantChecked, { timeout: 1500 })) {
+                return true;
+            }
         }
+
         return false;
     }
 
