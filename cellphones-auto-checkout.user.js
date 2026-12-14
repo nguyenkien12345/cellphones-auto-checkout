@@ -170,30 +170,95 @@
      */
     function estimateDiscount(rawText, orderTotal = 0) {
         const text = norm(rawText);
+
+        // - Giai đoạn 1: Phân loại các mốc tiền trong câu (direct, cap, minOrder)
+        // - Một câu voucher thường có nhiều con số khác nhau (VD "Giảm 100k cho đơn từ 5.000.000đ")
         let direct = 0;
         let cap = 0;
         let minOrder = 0;
 
         for (const m of moneyMatches(text)) {
+            // - Cắt ra 30 ký tự đứng ngay trước mốc tiền m để xem ngữ cảnh (Math.max(0, ...) để không bị âm nếu m.index < 30)
             const before = text.slice(Math.max(0, m.index - 30), m.index);
+
+            // - Vị trí gần nhất của nhóm điều kiện đơn tối thiểu
             const iMin = lastIndexOfAny(before, ['tối thiểu', 'đơn từ', 'đơn hàng từ', 'đơn trên', 'áp dụng cho đơn']);
+
+            // - Vị trí gần nhất của mức trần
             const iCap = lastIndexOfAny(before, ['tối đa']);
+
+            // - Vị trí gần nhất của giảm trực tiếp
             const iDirect = lastIndexOfAny(before, ['giảm', 'hoàn', 'trị giá', 'tặng']);
+
+            // - Vị trí lớn nhất = từ khoá gần số tiền m nhất
             const top = Math.max(iMin, iCap, iDirect);
-            if (top === -1 || top === iDirect) direct = Math.max(direct, m.value);
-            else if (top === iCap) cap = Math.max(cap, m.value);
-            else minOrder = Math.max(minOrder, m.value);
+
+            if (top === -1 || top === iDirect) {
+                // - Giảm thẳng tiền mặt; hoặc không có từ khoá nào đứng trước thì mặc định coi là giảm trực tiếp
+                // VD: "Giảm 500.000đ. Tặng thêm mã ship 30.000đ"
+
+                // Vòng lặp	    Đang đọc chữ	direct(trước khi tính)	m.value	    Math.max(direct, m.value)	direct(sau khi tính)
+                // Vòng 1	    "500.000đ"	    0	                    500000	    Math.max(0, 500000)	        500000
+                // Vòng 2	    "30.000đ"	    500000	                30000	    Math.max(500000, 30000)	    500000(giữ nguyên!)
+                direct = Math.max(direct, m.value);
+            }
+            else if (top === iCap) {
+                // - Mức giảm tối đa
+                // VD: "Giảm tối đa 500k (tối đa 200k với phụ kiện)"
+
+                // Vòng lặp	    Đang đọc chữ	cap (trước khi tính)	m.value	    Math.max(cap, m.value)	    cap (sau khi tính)
+                // Vòng 1	    "500k"	        0	                    500000	    Math.max(0, 500000)	        500000
+                // Vòng 2	    "200k"	        500000	                200000	    Math.max(500000, 200000)	500000 (giữ nguyên!)
+                cap = Math.max(cap, m.value);
+            }
+            else {
+                // - Đơn tối thiểu
+                // VD: "Áp dụng cho đơn từ 5.000.000đ (phụ kiện tối thiểu 500.000đ)"
+
+                // Vòng lặp	    Đang đọc chữ	minOrder (trước khi tính)	m.value	    Math.max(minOrder, m.value)	    minOrder (sau khi tính)
+                // Vòng 1	    "5.000.000đ"	0	                        5000000	    Math.max(0, 5000000)	        5000000
+                // Vòng 2	    "500.000đ"	    5000000	                    500000	    Math.max(5000000, 500000)	    5000000 (giữ nguyên!)
+                minOrder = Math.max(minOrder, m.value);
+            }
         }
 
+        // - Quét mọi con số có % (VD 10%, 5,5%), đổi , → . rồi lấy số % lớn nhất
+        // - Có sẵn số 0 đứng đầu trong Math.max(0, ...) để nếu câu không có % nào thì trả về 0 (tránh Math.max() rỗng ra -Infinity)
+        // VD: text = "giảm 5,5% hoặc 10%"
+        // B1: [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*%/g)]: Tìm tất cả cụm số có dấu % (cả số nguyên lẫn thập phân) rồi đổi sang mảng => Ra 2 kết quả: m[1] = "5,5" và m[1] = "10"
+        // B2: map((m) => parseFloat(m[1].replace(',', '.'))): Đổi từng chuỗi sang số thực ("5,5" → "5.5" → 5.5; "10" → 10) => Ra mảng: [5.5, 10]
+        // B3: Math.max(0, ...[5.5, 10]) => Lấy số % lớn nhất = 10
+
+        // => Kết luận: Lấy ra con số % lớn nhất xuất hiện trong text; nếu không có % nào thì trả về 0
         const pct = Math.max(0, ...[...text.matchAll(/(\d+(?:[.,]\d+)?)\s*%/g)].map((m) => parseFloat(m[1].replace(',', '.'))));
+
         let percentValue = 0;
+
+        // - Tính số tiền thực tế được giảm từ phần trăm (pct) và chặn trần bởi cap ("tối đa")
+        // VD: Giả sử voucher ghi "Giảm 10% tối đa 500k" (pct = 10, cap = 500000):
         if (pct > 0) {
-            percentValue = orderTotal > 0 ? (orderTotal * pct) / 100 : cap; // không biết tổng tiền => tạm dùng mức trần
-            if (cap > 0) percentValue = Math.min(percentValue, cap);
+            // VD 1: Đơn hàng 3.000.000đ (orderTotal = 3000000):
+            // - percentValue = (3.000.000 * 10) / 100 = 300.000
+            // - Math.min(300.000, 500.000) = 300.000đ (chưa chạm trần 500k)
+
+            // VD 2: Đơn hàng 10.000.000đ (orderTotal = 10000000):
+            // - percentValue = (10.000.000 * 10) / 100 = 1.000.000
+            // - Math.min(1.000.000, 500.000) = 500.000đ (10% là 1 triệu nhưng voucher chỉ cho tối đa 500k, nên Math.min kéo xuống đúng 500k)
+
+            // VD 3: Không đọc được tổng đơn (orderTotal = 0):
+            // - Không biết tổng đơn để nhân %, nên lấy tạm mức trần cap = 500.000đ để ước lượng
+            percentValue = orderTotal > 0 ? (orderTotal * pct) / 100 : cap;
+            if (cap > 0) {
+                percentValue = Math.min(percentValue, cap);
+            }
         }
 
         return {
+            // - value: số tiền ước lượng thực tế được giảm (VNĐ)
+            // - Lấy mức giảm lớn hơn giữa giảm tiền mặt (direct) và giảm theo % (percentValue), làm tròn số nguyên
             value: Math.round(Math.max(direct, percentValue)),
+            // - eligible: đơn hàng hiện tại có đủ điều kiện đơn tối thiểu không (true/false)
+            // - Chỉ trả về false khi có minOrder, đọc được orderTotal, và orderTotal < minOrder. (Nếu không đọc được orderTotal, vẫn giữ true để không loại oan voucher.)
             eligible: !(minOrder && orderTotal && orderTotal < minOrder),
             minOrder,
             cap,
@@ -908,8 +973,8 @@
         for (const target of targets) {
             const hit = options.find((o) => fold(o.textContent).includes(fold(target)));
             if (hit) {
-                return { 
-                    el: hit, target 
+                return {
+                    el: hit, target
                 };
             }
         }
@@ -926,7 +991,7 @@
         let pick = pickByPriority(opts, targets);
 
         if (!pick && allowAny && opts[0]) {
-            pick = { 
+            pick = {
                 el: opts[0],
                 target: opts[0].textContent
             };
