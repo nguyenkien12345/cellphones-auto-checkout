@@ -12,7 +12,8 @@
 (function () {
     'use strict';
 
-    // Tránh chạy 2 lần khi cài trùng script / Tampermonkey inject lại.
+    // - Tránh chạy 2 lần khi cài trùng script / Tampermonkey inject lại
+    // - Khi reload trang (F5) hoặc mở tab mới, window được tạo mới nên cờ tự reset và script chạy lại bình thường
     if (window.__CPS_AUTO_CHECKOUT__) return;
     window.__CPS_AUTO_CHECKOUT__ = true;
 
@@ -53,12 +54,23 @@
         debug: (...a) => CONFIG.debug && console.debug(PREFIX, ...a),
     };
 
+    // - Cả AbortError và StopError là custom error kế thừa Error chuẩn (gọi super(...) để có sẵn message + stack trace, gán this.name để dễ đọc khi debug),
+    // dùng để tách rạch ròi 3 tình huống trong catch (e) của run() bằng instanceof
     class AbortError extends Error {
-        constructor() { super('Đã dừng bởi người dùng'); this.name = 'AbortError'; }
+        // VD: Người dùng chủ động bấm ⏹ Dừng → hiện ⏹ Đã dừng. (không phải lỗi, không in console.error)
+        constructor() {
+            super('Đã dừng bởi người dùng');
+            this.name = 'AbortError';
+        }
     }
-    // Lỗi "có chủ đích": dừng quy trình và báo cho người dùng, không phải bug.
+
+    // - Lỗi "có chủ đích": dừng quy trình và báo cho người dùng, không phải bug
     class StopError extends Error {
-        constructor(msg) { super(msg); this.name = 'StopError'; }
+        // VD: Dừng có chủ đích vì điều kiện nghiệp vụ (giỏ hàng trống, chưa đăng nhập, vòng lặp chuyển trang...) → log.warn + hiện ⚠️ ... màu vàng, không báo như bug
+        constructor(msg) {
+            super(msg);
+            this.name = 'StopError';
+        }
     }
 
     /* ============================================================
@@ -72,7 +84,6 @@
             // + normalize('NFC'): Đồng bộ cách mã hoá dấu tiếng Việt. Trong Unicode, cùng chữ "ế" có thể tồn tại 2 kiểu:
             // - NFC (dựng sẵn): 1 ký tự duy nhất ế (\u1ebf)
             // - NFD (tách dấu): chữ e + mũ ^ + dấu sắc ´ ghép lại (e\u0302\u0301)
-            // => Chúng ta sẽ ép mọi chữ tiếng Việt về cùng 1 chuẩn dựng sẵn (giống kiểu gõ thông thường trong code) để so sánh bằng === / .includes() luôn khớp
             .normalize('NFC')
             // + \u00a0 là non-breaking space (&nbsp; trong HTML) — web bán hàng rất hay dùng để giữ chữ không bị rớt dòng (ví dụ 500.000&nbsp;đ hoặc Tỉnh/Thành&nbsp;phố)
             .replace(/\u00a0/g, ' ')
@@ -139,7 +150,6 @@
         // - i (ignoreCase): không phân biệt hoa/thường (dù norm(text) đã lowercase sẵn, vẫn giữ cho an toàn khi tái sử dụng)
         return [...norm(text).matchAll(new RegExp(MONEY_SRC, 'giu'))]
             .map((m) => ({ index: m.index, value: moneyToNumber(m[1], m[2]) }))
-            // - Lọc bỏ kết quả không hợp lệ
             .filter((m) => Number.isFinite(m.value));
     }
 
@@ -195,6 +205,9 @@
         };
     }
 
+    // === Định dạng số tiền sang chuỗi VNĐ dễ đọc có dấu chấm phân cách hàng nghìn (VD: 500000 -> 500.000) ===
+    // - Math.round(n) → làm tròn thành số nguyên (tránh dính số lẻ thập phân khi tính giảm theo %, VD: 199999.999 → 200000)
+    // - toLocaleString('vi-VN') → thêm dấu chấm phân cách hàng nghìn theo chuẩn Việt Nam (VD: 200000 → 200.000)
     const fmt = (n) => `${Math.round(n).toLocaleString('vi-VN')}đ`;
 
     /* ============================================================
@@ -203,7 +216,7 @@
     // === Kiểm tra phần tử có đang thực sự hiển thị trên màn hình không (tránh click nhầm nút bị ẩn bằng CSS hoặc đã bị xoá khỏi DOM) ===
     const isVisible = (el) => {
         // - !el.isConnected: Phần tử đã bị gỡ khỏi trang (DOM)
-        // - !el.getClientRects().length: Phần tử không chiếm bất kỳ vùng vẽ nào trên màn hình (vd chính nó hoặc thẻ cha bị display: none)
+        // - !el.getClientRects().length: Phần tử không chiếm bất kỳ vùng vẽ nào trên màn hình (VD chính nó hoặc thẻ cha bị display: none)
         if (!el || !el.isConnected || !el.getClientRects().length) return false;
         const st = getComputedStyle(el);
         // - Kiểm tra lại CSS thực tế để loại trường hợp phần tử vẫn chiếm chỗ nhưng bị ẩn bằng visibility: hidden hoặc display: none
@@ -216,7 +229,6 @@
     const classOf = (el) => (el && el.getAttribute && el.getAttribute('class')) || '';
 
     // === Kiểm tra phần tử có đang bị vô hiệu hoá (disabled) không qua thuộc tính HTML, ARIA hoặc tên class ===
-    // - el.disabled === true: bắt các thẻ form chuẩn (<button>, <input>, <select> có thuộc tính disabled)
     // - el.getAttribute('aria-disabled') === 'true': bắt các nút/item custom (<div>, <a>) khai báo khoá bằng chuẩn ARIA
     // - /(^|[\s_-])(is-)?disabled($|[\s_-])/ → bắt các class dạng disabled, is-disabled, btn-disabled, item_disabled (không phân biệt hoa thường), đồng thời tránh khớp nhầm từ ghép khác (như undisabled)
     const isDisabledEl = (el) =>
@@ -254,13 +266,13 @@
     };
 
     /**
-     * Tìm các phần tử SÂU NHẤT có text khớp. Bản cũ trả về phần tử đầu tiên
+     * Tìm các phần tử sâu nhất có text khớp. Bản cũ trả về phần tử đầu tiên
      * (thường là div bọc cả trang) => querySelector bên trong lấy nhầm checkbox/nút.
      * - q: chuỗi hoặc RegExp cần tìm
      * - root = document.body: vùng DOM cần quét (VD truyền modal để chỉ tìm trong popup)
      * - selector = '*': giới hạn loại thẻ cần quét (mặc định quét mọi thẻ)
      * - exact = false: true = khớp đúng toàn bộ chữ, false = chỉ cần chứa chữ
-     * - visible = true: chỉ lấy phần tử đang hiển thị trên màn hình.
+     * - visible = true: chỉ lấy phần tử đang hiển thị trên màn hình
      * - maxLen = 200: giới hạn độ dài text tối đa để tránh quét các khung chứa nội dung quá lớn
      */
     function findAllByText(q, { root = document.body, selector = '*', exact = false, visible = true, maxLen = 200 } = {}) {
@@ -291,7 +303,6 @@
 
             const t = norm(raw);
 
-            // - Chuẩn hoá text rồi kiểm tra: không rỗng, không vượt maxLen, và phải khớp match(t)
             if (!t || t.length > maxLen || !match(t)) continue;
 
             // - Giả sử trang web có đoạn HTML này và bạn đang tìm chữ "áp dụng" (match = (t) => t.includes("áp dụng")):
@@ -305,11 +316,11 @@
             // - Vòng lặp querySelectorAll('*') sẽ lần lượt đi qua cả 3 thẻ (vì cả 3 thẻ đều có textContent là "Áp dụng")
             // 1) Khi el là <div class="box">:
             // - el.children = [<button>]
-            // - Kiểm tra con: <button> có text "áp dụng" → khớp match → .some(...) ra true → continue (BỎ <div>)
+            // - Kiểm tra con: <button> có text "áp dụng" → khớp match → .some(...) ra true → continue (Bỏ <div>)
 
             // 2) Khi el là <button class="btn">:
             // - el.children = [<span>]
-            // - Kiểm tra con: <span> có text "áp dụng" → khớp match → .some(...) ra true → continue (BỎ <button>)
+            // - Kiểm tra con: <span> có text "áp dụng" → khớp match → .some(...) ra true → continue (Bỏ <button>)
 
             // 3) Khi el là <span>Áp dụng</span>:
             // - el.children = [] (không có thẻ con nào nữa)
@@ -329,18 +340,16 @@
     const findByText = (q, opts) => findAllByText(q, opts)[0] || null;
 
     // === Leo ngược từ chính el lên tối đa maxDepth cấp thẻ cha, trả về thẻ đầu tiên thoả điều kiện pred(node) ===
-    // - Giống el.closest(selector) của trình duyệt, nhưng mạnh hơn ở chỗ thay vì chỉ lọc theo CSS selector, bạn truyền vào hàm kiểm tra tuỳ ý pred(n) (vd: "chứa checkbox", "chứa số tiền", "chứa chữ MoMo")
+    // - Giống el.closest(selector) của trình duyệt, nhưng mạnh hơn ở chỗ thay vì chỉ lọc theo CSS selector, bạn truyền vào hàm kiểm tra tuỳ ý pred(n) (VD: "chứa checkbox", "chứa số tiền", "chứa chữ MoMo")
     // - Hãy tưởng tượng DOM như cây phả hệ, và closestWith giống như bạn đứng ở một thẻ con (el), rồi đi từng bậc lên cha → ông → cố... để hỏi từng người câu hỏi pred(n) — gặp ai trả lời "có" (truthy) đầu tiên thì chốt người đó và dừng ngay
-    //  <div class="cart">                 <!-- bậc 3 (cố) -->
-    //      <div class="row">                <!-- bậc 2 (ông)  <-- có chứa checkbox! -->
+    //  <div class="cart">                       <!-- bậc 3 (cố) -->
+    //      <div class="row">                    <!-- bậc 2 (ông)  <-- có chứa checkbox! -->
     //          <input type="checkbox" />
-    //          <div class="text-wrap">        <!-- bậc 1 (cha) -->
+    //          <div class="text-wrap">          <!-- bậc 1 (cha) -->
     //              <span>Tất cả (2)</span>      <!-- bậc 0 (chính el) -->
     //          </div>
     //      </div>
     //  </div>
-
-    // - Ví dụ cụ thể từ HTML → từng vòng lặp
 
     // VD: closestWith(
     //    spanEl, // el: điểm bắt đầu (<span>)
@@ -351,9 +360,7 @@
     // Vòng i	Thẻ n đang đứng	            Gọi pred(n) (có checkbox bên trong không?)	    Hành động
     // i = 0	<span>Tất cả (2)</span>	    null (Không)	                                Leo lên cha: n = n.parentElement
     // i = 1	<div class="text-wrap">	    null (Không)	                                Leo lên cha: n = n.parentElement
-    // i = 2	<div class="row">	        <input type="checkbox"> (CÓ!)	                return <div class="row"> và dừng luôn!
-    // => Nó không thèm leo tiếp lên <div class="cart"> nữa
-    // => Nếu leo hết maxDepth bậc mà vẫn không thấy? Vòng for kết thúc (hoặc n thành null vì hết thẻ cha) → hàm trả về null
+    // i = 2	<div class="row">	        <input type="checkbox"> (Có)	                return <div class="row"> và dừng luôn!
     // => Tóm lại 1 câu: closestWith(el, pred, maxDepth) = "Từ el, leo ngược lên tối đa maxDepth thẻ cha, trả về thẻ cha gần nhất thoả điều kiện pred."
     function closestWith(el, pred, maxDepth = 5) {
         let n = el;
@@ -381,13 +388,11 @@
     //      </div>
     // </div>
     function readAmountByLabel(re) {
-        // - Tìm phần tử sâu nhất trên trang khớp /^tổng tiền hàng$/ (giới hạn text ≤ 60 ký tự cho nhanh)
         // - Kết quả: label = <span>Tổng tiền hàng</span>
         const label = findByText(re, { maxLen: 60 });
         if (!label) return null;
 
-        // - Lấy nội dung chuẩn hoá của nhãn
-        // - labelText = "tổng tiền hàng"
+        // - Kết quả: labelText = "tổng tiền hàng"
         const labelText = norm(label.textContent);
 
         // - Tạo hàm phụ rest(a): truyền vào một thẻ a, nó lấy toàn bộ text của a rồi xoá bỏ phần chữ của nhãn (labelText) đi, chỉ giữ lại phần chữ còn lại trong thẻ a
@@ -412,7 +417,6 @@
     // === Kiểm tra người dùng đã bấm nút "Dừng" chưa; nếu rồi thì ném AbortError để thoát ngay khỏi chuỗi thao tác hiện tại ===
     // VD: Đang chờ tìm nút trong waitFor() hoặc chuẩn bị sang step() mới mà user bấm Dừng -> nhảy thẳng vào catch(AbortError)
     function checkAbort() {
-        // - Khi bấm nút ⏹ Dừng, hàm stop() gọi currentCtrl.abort(), làm cờ currentCtrl.signal.aborted đổi thành true. checkAbort() đứng gác ở đầu mỗi bước/vòng lặp để cắt ngang quy trình ngay lập tức thay vì chạy tiếp bước sau
         if (currentCtrl && currentCtrl.signal.aborted) throw new AbortError();
     }
 
@@ -608,7 +612,9 @@
         ].find(isVisible);
 
         // - Quét các thẻ có aria-label chứa "close" / "đóng" (cờ i = không phân biệt hoa thường) hoặc class chứa "close" / "Close", rồi lấy nút đầu tiên đang hiển thị (.find(isVisible)). Có thì safeClick(closeBtn)
-        if (closeBtn) safeClick(closeBtn);
+        if (closeBtn) {
+            safeClick(closeBtn);
+        }
         else {
             // - Tìm trong modal phần tử có chữ chính xác là "đóng", "×" hoặc "✕". Có thì safeClick(textBtn)
             const textBtn = findByText(/^(đóng|×|✕)$/, { root: modal });
@@ -893,11 +899,19 @@
         return cands.filter((el) => ![...el.querySelectorAll(OPTION_SEL)].some((d) => set.has(d)));
     }
 
+    // === Chọn phần tử đầu tiên trong options khớp theo đúng thứ tự ưu tiên của mảng targets (so khớp không dấu/hoa thường) ===
+    // VD: options có [Lê Quang Định, Quang Trung], targets = ['Quang Trung', 'Nguyễn Oanh', 'Lê Quang Định'] -> chọn Quang Trung
     function pickByPriority(options, targets) {
         for (const target of targets) {
             const hit = options.find((o) => fold(o.textContent).includes(fold(target)));
-            if (hit) return { el: hit, target };
+            if (hit) {
+                return { 
+                    el: hit, target 
+                };
+            }
         }
+
+        // Duyệt hết cả mảng targets mà không có option nào khớp → trả về null
         return null;
     }
 
