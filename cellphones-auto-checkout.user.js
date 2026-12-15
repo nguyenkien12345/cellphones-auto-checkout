@@ -833,8 +833,7 @@
     function findSelectAll() {
         // - ^tất cả → bắt buộc bắt đầu bằng "tất cả"
         // - (\s*\(\d+\))? → phần tuỳ chọn (? = có cũng được, không có cũng được): khoảng trắng (nếu có) + dấu ngoặc đơn chứa số lượng sản phẩm
-        // - Khớp được: "Tất cả", "Tất cả (2)", "Tất cả(10)"
-        // - Không khớp: "Tất cả sản phẩm", "Xem tất cả"
+        // - Khớp được: "Tất cả", "Tất cả (2)", "Tất cả(10)". Không khớp: "Tất cả sản phẩm", "Xem tất cả"
         const label = findByText(/^tất cả(\s*\(\d+\))?$/, { maxLen: 30 });
         if (!label) return null;
 
@@ -845,12 +844,7 @@
 
     const SERVICE_RE = /(bảo hành|bảo hiểm|hóa đơn|hoá đơn|xuất vat|công ty|dịch vụ|đặc quyền)/;
 
-    /**
-     * Checkbox của các dòng sản phẩm. Phạm vi là khung chung nhỏ nhất chứa "Tất cả" và
-     * các checkbox khác; không tìm thấy khung thì trả về rỗng, không quét cả trang.
-     * 
-     * - sa là viết tắt của Select All — chính là object { label, cb } trả về từ hàm findSelectAll()
-     */
+    // === Checkbox của các dòng sản phẩm. Phạm vi là khung chung nhỏ nhất chứa "Tất cả" và các checkbox khác; không tìm thấy khung thì trả về rỗng, không quét cả trang ===
     // VD
     //  <div class="cart-list">                                         <!-- scope (chứa 3 checkbox) -->
     //      <div><input id="all" type="checkbox"> Tất cả</div>
@@ -866,25 +860,23 @@
 
     // Kết quả: [ <input id="cb1"> ] (chỉ lấy đúng sản phẩm, không tick nhầm gói bảo hành)
     function productCheckboxes(sa) {
+        // - sa là viết tắt của Select All — chính là object { label, cb } trả về từ hàm findSelectAll()
         if (!sa) return [];
 
-        // - sa.label → thẻ chữ "Tất cả (n)"
-        // - sa.cb → ô checkbox "Tất cả" đi kèm
+        // - sa.label → thẻ chữ "Tất cả (n)". sa.cb → ô checkbox "Tất cả" đi kèm
         const anchor = sa.cb || sa.label;
 
-        // - Từ nút "Tất cả" (anchor), leo lên tối đa 8 cấp tìm khung giỏ hàng nhỏ nhất chứa ít nhất 2 checkbox ("Tất cả" + ít nhất 1 sản phẩm).
-        // Không thấy thì trả [] luôn (không quét cả trang)
+        // - Từ nút "Tất cả" (anchor), leo lên tối đa 8 cấp tìm khung giỏ hàng nhỏ nhất chứa ít nhất 2 checkbox ("Tất cả" + ít nhất 1 sản phẩm)
         const scope = closestWith(anchor, (a) => a.querySelectorAll(CHECKBOX_SEL).length >= 2, 8);
         if (!scope) return [];
 
         // - Lấy toàn bộ checkbox bên trong scope, trừ chính checkbox "Tất cả" và UI của script
         const all = [...scope.querySelectorAll(CHECKBOX_SEL)].filter((cb) => cb !== sa.cb && !ui.contains(cb));
+
         // - Hàm đếm xem bên trong thẻ node đang chứa bao nhiêu checkbox thuộc danh sách all
         const countIn = (node) => all.reduce((n, c) => n + (node.contains(c) ? 1 : 0), 0);
 
-        // - Tìm khung riêng own của từng cb rồi loại checkbox dịch vụ
         return all.filter((cb) => {
-            // - Từ cb, leo lên tối đa 6 cấp thẻ cha, miễn là thẻ cha vẫn chưa chạm scope và chỉ chứa đúng 1 mình cb (countIn(own.parentElement) === 1)
             let own = cb;
             // - own.parentElement: Phải còn thẻ cha phía trên (phòng trường hợp lên tới đỉnh <html> bị null)
             // - own.parentElement !== scope: Không được leo chạm vào khung tổng scope của cả giỏ hàng (vì scope chứa cả chữ "Tất cả" và các phần khác ngoài dòng sản phẩm)
@@ -1009,15 +1001,29 @@
         return norm(field.textContent).replace(norm(label.textContent), '');
     }
 
-    // Chỉ giữ phần tử option sâu nhất: bỏ thẻ bọc danh sách (vd div.select-options), vì khi quận
-    // chỉ có 1–2 cửa hàng thì text của thẻ bọc cũng ngắn và bị chọn nhầm.
+    // === Lấy danh sách các mục lựa chọn (option) đang hiển thị của dropdown, chỉ giữ thẻ sâu nhất (bỏ thẻ bọc danh sách bên ngoài) ===
+    // VD:
+    //  <div class="select-options">                        <!-- cands[0]: chứa 2 con trong set -> Loại ❌ -->
+    //      <li class="option-item">59 Quang Trung</li>     <!-- cands[1]: không chứa con nào trong set -> Giữ ✅ -->
+    //      <li class="option-item">157 Nguyễn Oanh</li>    <!-- cands[2]: không chứa con nào trong set -> Giữ ✅ -->
+    //  </div>
+    // => Kết quả: [<li class="option-item">59 Quang Trung</li>, <li class="option-item">157 Nguyễn Oanh</li>]
     function visibleOptions() {
+        // + Quét mọi thẻ khớp OPTION_SEL ([role="option"], li, [class*="option"], [class*="item"]) và chỉ giữ lại thẻ:
+        // - Không nằm trong UI của script và đang hiển thị
+        // - Có chữ không rỗng và độ dài <= 150 ký tự (tránh quét trúng khung nội dung lớn)
         const cands = [...document.querySelectorAll(OPTION_SEL)].filter((el) => {
             if (ui.contains(el) || !isVisible(el)) return false;
+
             const len = norm(el.textContent).length;
             return len > 0 && len <= 150;
         });
+
         const set = new Set(cands);
+
+        // + Với mỗi el, kiểm tra xem bên trong el có thẻ con cháu d nào cũng nằm trong set không:
+        // - Nếu có → el chỉ là thẻ bọc danh sách bên ngoài (vd <div class="select-options"> khi quận chỉ có 1–2 cửa hàng nên tổng text vẫn <= 150 ký tự) → Loại
+        // - Nếu không → el là mục lựa chọn sâu nhất → Giữ
         return cands.filter((el) => ![...el.querySelectorAll(OPTION_SEL)].some((d) => set.has(d)));
     }
 
@@ -1033,7 +1039,6 @@
             }
         }
 
-        // Duyệt hết cả mảng targets mà không có option nào khớp → trả về null
         return null;
     }
 
