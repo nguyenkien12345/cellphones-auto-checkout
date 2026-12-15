@@ -994,10 +994,31 @@
         );
     }
 
+    // === Đọc giá trị hiện đang được chọn của 1 ô dropdown (hỗ trợ cả <select> chuẩn, <input>, lẫn dropdown custom bằng div/span) ===
+    // VD: ô "Quận/Huyện *" đang chọn "Quận Gò Vấp" -> trả về "Quận Gò Vấp" (hoặc " quận gò vấp" nếu đọc từ textContent)
+
+    //  <div class="form-group">               <!-- field: cả khung bọc của riêng ô này -->
+    //      <label>Tỉnh/Thành phố *</label>    <!-- label: dòng chữ tiêu đề của ô -->
+    //      <input value="Hồ Chí Minh" />      <!-- trigger: ô/nút để bấm mở dropdown -->
+    //  </div>
+
+    // - field: Khung cha nhỏ nhất chứa cả label lẫn ô chọn của riêng trường đó (không chứa trường khác)
+    // - label: Nhãn tên trường (vd "Tỉnh/Thành phố *")
+    // - trigger: Phần tử trực tiếp để bấm mở danh sách dropdown (hoặc thẻ <select> / <input>)
     function readFieldValue({ field, label, trigger }) {
-        if (trigger.tagName === 'SELECT') return trigger.selectedOptions[0]?.textContent || '';
+        // - Thẻ <select> chuẩn HTML
+        if (trigger.tagName === 'SELECT') {
+            return trigger.selectedOptions[0]?.textContent || '';
+        }
+
+        // - Thẻ Dropdown: Nếu chính trigger là <input> hoặc bên trong field có <input> hiển thị (bỏ qua input[type="hidden"] vì nó hay lưu ID như "79" chứ không phải tên "Hồ Chí Minh"), và nó đang có chữ (input.value)
         const input = trigger.tagName === 'INPUT' ? trigger : field.querySelector('input:not([type="hidden"])');
-        if (input && input.value) return input.value;
+        if (input && input.value) {
+            return input.value;
+        }
+
+        // - Lấy toàn bộ chữ của khung field rồi xoá bỏ phần chữ của label đi, phần còn lại chính là giá trị đang chọn
+        // VD: field có text "tỉnh/thành phố * hồ chí minh" → bỏ "tỉnh/thành phố *" → còn " hồ chí minh"
         return norm(field.textContent).replace(norm(label.textContent), '');
     }
 
