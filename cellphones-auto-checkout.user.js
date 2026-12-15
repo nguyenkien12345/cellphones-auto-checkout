@@ -1366,7 +1366,7 @@
         read() {
             try {
                 const s = JSON.parse(sessionStorage.getItem(STATE_KEY) || 'null');
-                // - Quá hạn 3 phút: Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMsDate.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs
+                // - Quá hạn 3 phút: Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs
                 if (!s || typeof s !== 'object' || Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs) {
                     // - Nếu có dữ liệu rác/hết hạn
                     if (s) {
