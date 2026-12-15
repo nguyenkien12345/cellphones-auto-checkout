@@ -1538,11 +1538,21 @@
     /* ============================================================
      * GIAO DIỆN (chỉ dùng textContent, không innerHTML)
      * ============================================================ */
+
+    // === ui là module giao diện nổi ở góc dưới bên phải màn hình, gồm 2 thành phần xếp dọc: hộp thông báo trạng thái (statusEl) ở trên và nút bấm (btn) ở dưới ===
+    // - Viết theo mẫu IIFE + Closure ((() => { ... })()): hàm tự chạy 1 lần, giấu kín các biến nội bộ (root, btn, statusEl, running, COLORS, render) ở bên trong và chỉ lộ ra ngoài đúng 4 hàm công khai: contains, ensure, setRunning, status 
+    // - Chỉ dùng createElement + textContent (không dùng innerHTML): an toàn tuyệt đối trước XSS và không bị chặn bởi chính sách bảo mật CSP/Trusted Types của trang web
     const ui = (() => {
+        // - root: thẻ <div id="cps-auto-root"> bọc ngoài cùng
         let root = null;
+        // - btn: nút bấm chính
         let btn = null;
+        // - statusEl: hộp nền trắng hiện tiến độ/kết quả/lỗi (mặc định display: none)
         let statusEl = null;
+        // - running: cờ true/false cho biết script đang chạy hay đang nghỉ
         let running = false;
+
+        // - COLORS: bảng màu chữ cho 4 cấp độ thông báo (info xám đậm, ok xanh lá, warn cam, error đỏ)
         const COLORS = { info: '#333', ok: '#0a7d32', warn: '#a15c00', error: '#c00' };
 
         function render() {
@@ -1552,10 +1562,17 @@
         }
 
         return {
+            // - Kiểm tra el nằm bên trong widget của script
+            // - Dùng ở khắp nơi để script tự bỏ qua chính giao diện của mình, không quét hay click nhầm chữ trên ô trạng thái
+            // - ui.contains(el) để toàn bộ script không bao giờ đụng nhầm vào chính giao diện của mình
             contains: (el) => !!root && !!el && root.contains(el),
             ensure() {
+                // - Nếu root đã có và vẫn đang gắn trên DOM thì thôi. Nếu trang Nuxt/Vue re-render làm mất root (isConnected === false) thì tự tạo gắn lại
                 if (root && root.isConnected) return;
+
                 if (!document.body) return;
+
+                // - Tạo root
                 root = document.createElement('div');
                 root.id = 'cps-auto-root';
                 Object.assign(root.style, {
@@ -1563,11 +1580,15 @@
                     display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px',
                     maxWidth: '340px', fontFamily: 'system-ui, sans-serif', fontSize: '13px',
                 });
+
+                // - Tạo statusEl
                 statusEl = document.createElement('div');
                 Object.assign(statusEl.style, {
                     display: 'none', background: '#fff', borderRadius: '8px', padding: '8px 10px',
                     boxShadow: '0 4px 12px rgba(0,0,0,0.2)', lineHeight: '1.4',
                 });
+
+                // - Tạo btn
                 btn = document.createElement('button');
                 btn.type = 'button';
                 Object.assign(btn.style, {
@@ -1579,17 +1600,22 @@
                     ev.stopPropagation();
                     running ? stop() : start();
                 });
+                // - Gắn cùng lúc 2 thẻ con vào bên trong khung bọc root theo đúng thứ tự: statusEl ở trên, btn ở dưới
                 root.append(statusEl, btn);
                 document.body.appendChild(root);
                 render();
             },
             setRunning(v) {
                 running = v;
+                // - Gọi render() cập nhật giao diện nút ngay lập tức (được run() gọi true lúc bắt đầu và false trong finally lúc kết thúc)
                 render();
             },
             status(msg, level = 'info') {
+                // - Gọi this.ensure() trước để chắc chắn hộp statusEl đã tồn tại
                 this.ensure();
+
                 if (!statusEl) return;
+
                 statusEl.textContent = msg;
                 statusEl.style.color = COLORS[level] || COLORS.info;
                 statusEl.style.display = msg ? 'block' : 'none';
