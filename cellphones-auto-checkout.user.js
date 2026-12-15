@@ -1232,7 +1232,7 @@
         return markers.map((marker) => {
             let item = marker;
 
-            // Leo ngược lên thẻ cha để ôm trọn khung riêng của 1 phương thức (gồm cả tên + dòng mô tả ưu đãi), dừng lại trước khi chạm section hoặc khung chung chứa từ 2 phương thức trở lên
+            // - Leo ngược lên thẻ cha để ôm trọn khung riêng của 1 phương thức (gồm cả tên + dòng mô tả ưu đãi), dừng lại trước khi chạm section hoặc khung chung chứa từ 2 phương thức trở lên
             while (item.parentElement && item.parentElement !== section && countIn(item.parentElement) === 1) {
                 item = item.parentElement;
             }
@@ -1248,9 +1248,9 @@
                 radio,
                 // - name: dòng chữ đầu tiên không rỗng (VD "MoMo") để hiển thị gọn trên log/báo cáo
                 name,
-                // - text: toàn bộ chữ đã chuẩn hoá của thẻ (VD "momo giảm 50k đơn từ 1 triệu")
+                // - text: toàn bộ chữ đã chuẩn hoá của thẻ (VD "momo giảm 50k cho đơn từ 1 triệu")
                 text,
-                // - disabled: Không đủ/vượt hạn mức (VD ví trả sau) thì trang khoá phương thức đó
+                // - disabled: không đủ/vượt hạn mức (vd ví trả sau) thì trang khoá phương thức đó
                 disabled: isDisabledEl(item) || isDisabledEl(radio) || /(không khả dụng|tạm ngưng|bảo trì)/.test(text),
                 isPreferred: CONFIG.preferredPayment.test(text),
                 // - hasPromo: có chứa từ khoá ưu đãi (PROMO_RE: giảm, hoàn tiền, cashback, voucher...) không
