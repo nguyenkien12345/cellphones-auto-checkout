@@ -1017,6 +1017,7 @@
             return input.value;
         }
 
+        // - Dropdown custom (chỉ dùng <div>/<span>, không có <select>/<input>)
         // - Lấy toàn bộ chữ của khung field rồi xoá bỏ phần chữ của label đi, phần còn lại chính là giá trị đang chọn
         // VD: field có text "tỉnh/thành phố * hồ chí minh" → bỏ "tỉnh/thành phố *" → còn " hồ chí minh"
         return norm(field.textContent).replace(norm(label.textContent), '');
