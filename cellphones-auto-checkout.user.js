@@ -1354,22 +1354,49 @@
     /* ============================================================
      * TRẠNG THÁI (sessionStorage, có TTL)
      * ============================================================ */
+    // === Lưu/đọc/xoá trạng thái "đang chạy auto" trong sessionStorage (sống qua lần chuyển/reload trang cùng tab, tự hết hạn sau 3 phút) ===
+    // - Khi bấm mua ngay ở /cart sang /cart/payment-info, trang có thể reload làm mất hết biến JS trong RAM. sessionStorage giữ trạng thái sống qua lần reload đó, tách riêng theo từng tab, và tự xoá sạch khi đóng tab
+    // - Ví dụ vòng đời thực tế
+    // 1) Bấm "⚡ Auto Thanh Toán" trên /cart: State.write({ startedAt: 1700000000000, visits: { cart: 1 }, navigatedToCart: false }) → Lưu vào sessionStorage kèm updatedAt: 1700000000000
+    // 2) Bấm "MUA NGAY" → trang reload sang /cart/payment-info (sau 5 giây): State.read() thấy 5 giây < 3 phút → trả về object state → script biết đang chạy dở nên tự động chạy tiếp handlePayment()
+    // 3) Chạy xong (hoặc user để đó quá 3 phút không làm gì):
+    //      - Chạy xong → State.clear() xoá sạch
+    //      - Quá 3 phút mới quay lại → State.read() thấy quá TTL → tự clear() và trả về null (không bất ngờ tự chạy lại)
     const State = {
         read() {
             try {
                 const s = JSON.parse(sessionStorage.getItem(STATE_KEY) || 'null');
+                // - Quá hạn 3 phút: Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMsDate.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs
                 if (!s || typeof s !== 'object' || Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs) {
-                    if (s) this.clear();
+                    // - Nếu có dữ liệu rác/hết hạn
+                    if (s) {
+                        this.clear();
+                    }
                     return null;
                 }
+
+                // - visits là bộ đếm số lần script đã ghé từng trang (route) trong cùng 1 phiên chạy — mục đích duy nhất là chống vòng lặp chuyển trang vô hạn
+                // - Chạy ở /cart → visits = { cart: 1 }
+                // - Chuyển sang /cart/payment-info → visits = { cart: 1, payment: 1 }
+                // - Nếu trang web có lỗi (vd hết hàng hoặc session lỗi) rồi tự đá ngược về /cart liên tục → visits.cart tăng lên 2, rồi 3 (vượt CONFIG.maxVisitsPerRoute = 2) → script lập tức ném StopError dừng lại thay vì bấm MUA NGAY lặp đi lặp lại mãi
                 s.visits = s.visits || {};
                 return s;
             } catch (_) {
+                this.clear();
                 return null; // JSON hỏng / storage bị chặn
             }
         },
         write(s) {
+            // - s là viết tắt của state - chính là object lưu trạng thái phiên chạy auto hiện tại (cũng là object được lưu vào sessionStorage)
+            // - Nó có dạng:
+            // {
+            //   startedAt: 1700000000000,   // thời điểm bấm nút bắt đầu
+            //   updatedAt: 1700000005000,   // thời điểm cập nhật gần nhất (tự gắn khi gọi write)
+            //   visits: { cart: 1 },        // đếm số lần vào mỗi trang để chống vòng lặp
+            //   navigatedToCart: false      // đã tự chuyển về /cart hay chưa
+            // }
             try {
+                // - Tự động gắn thêm updatedAt: Date.now() (dấu thời gian cập nhật gần nhất) rồi lưu dạng chuỗi JSON vào key cps_auto_checkout_v2
                 sessionStorage.setItem(STATE_KEY, JSON.stringify({ ...s, updatedAt: Date.now() }));
             } catch (e) {
                 log.warn('Không ghi được sessionStorage', e);
