@@ -1172,32 +1172,90 @@
     ];
     const PROMO_RE = /(giảm|hoàn tiền|hoàn \d|cashback|nhập ưu đãi|ưu đãi tại cổng|khuyến mãi|voucher|tặng)/;
 
+    // === Quét khung section để thu thập toàn bộ phương thức thanh toán kèm thông tin (tên, có ưu đãi không, có phải MoMo không, đang chọn/bị khoá không) ===
+    // - Hỗ trợ 2 kiểu giao diện: dùng nút radio chuẩn hoặc thẻ div/button không có radio (tìm theo danh sách KNOWN_METHODS)
+
+    // Input (section):
+    // VD:
+    // <div class="payment-section">
+    //      <div class="pay-card">
+    //          <input type="radio" name="pay" />
+    //          <div>MoMo</div>
+    //          <div>Giảm 50k cho đơn từ 1 triệu</div>
+    //      </div>
+    //      <div class="pay-card is-disabled">
+    //          <input type="radio" name="pay" disabled />
+    //          <div>Kredivo</div>
+    //          <div>Giảm 200k - Không khả dụng</div>
+    //      </div>
+    // </div>
+
+    // Output:
+    // [
+    //     {
+    //         item: <div class="pay-card">...</div>,
+    //         radio: <input type="radio" name="pay" />,
+    //         name: "MoMo",
+    //         text: "momo giảm 50k cho đơn từ 1 triệu",
+    //         disabled: false,
+    //         isPreferred: true,   // khớp /momo/
+    //         hasPromo: true,      // có chữ "giảm"
+    //         selected: false
+    //     },
+    //     {
+    //         item: <div class="pay-card is-disabled">...</div>,
+    //         radio: <input type="radio" name="pay" disabled />,
+    //         name: "Kredivo",
+    //         text: "kredivo giảm 200k - không khả dụng",
+    //         disabled: true,      // bị khoá -> sẽ bị bỏ qua ở selectPaymentMethod
+    //         isPreferred: false,
+    //         hasPromo: true,
+    //         selected: false
+    //     }
+    // ]
     function collectPaymentMethods(section) {
         let markers = [...section.querySelectorAll(RADIO_SEL)];
+
+        // + Tại sao là >= 2 thay vì >= 1:
+        // - Mục thanh toán luôn có nhiều lựa chọn (MoMo, VNPay, Chuyển khoản...). Nếu web dùng kiểu radio thật thì chắc chắn phải có ít nhất 2 nút radio
+        // - Nếu trong khung vô tình chỉ có 1 nút radio lẻ (của tuỳ chọn khác nằm lẫn trong section), dùng >= 1 sẽ tưởng nhầm cả danh sách chỉ có 1 phương thức đó và bỏ sót hết MoMo/VNPay
         const byRadio = markers.length >= 2;
+
         if (!byRadio) {
+            // - Nếu web không dùng radio (chỉ dùng thẻ <div> bấm chọn) → tìm theo danh sách tên quen thuộc KNOWN_METHODS (MoMo, VNPay, Chuyển khoản...)
             markers = KNOWN_METHODS.map((re) => findByText(re, { root: section, maxLen: 60 })).filter(Boolean);
         }
+
+        // - Đếm xem bên trong thẻ node đang chứa bao nhiêu phần tử thuộc mảng markers
         const countIn = (node) => markers.reduce((n, m) => n + (node.contains(m) ? 1 : 0), 0);
 
         return markers.map((marker) => {
             let item = marker;
+
+            // Leo ngược lên thẻ cha để ôm trọn khung riêng của 1 phương thức (gồm cả tên + dòng mô tả ưu đãi), dừng lại trước khi chạm section hoặc khung chung chứa từ 2 phương thức trở lên
             while (item.parentElement && item.parentElement !== section && countIn(item.parentElement) === 1) {
                 item = item.parentElement;
             }
+
             const radio = byRadio ? marker : null;
             const raw = item.innerText || item.textContent || '';
             const text = norm(raw);
+
             const name = (raw.split('\n').find((l) => l.trim()) || '').trim();
             return {
+                // - item: thẻ bọc cả dòng phương thức (để click hoặc kiểm tra active)
                 item,
                 radio,
+                // - name: dòng chữ đầu tiên không rỗng (VD "MoMo") để hiển thị gọn trên log/báo cáo
                 name,
+                // - text: toàn bộ chữ đã chuẩn hoá của thẻ (VD "momo giảm 50k đơn từ 1 triệu")
                 text,
-                // Không đủ/vượt hạn mức (vd ví trả sau) thì trang khoá phương thức đó.
+                // - disabled: Không đủ/vượt hạn mức (VD ví trả sau) thì trang khoá phương thức đó
                 disabled: isDisabledEl(item) || isDisabledEl(radio) || /(không khả dụng|tạm ngưng|bảo trì)/.test(text),
                 isPreferred: CONFIG.preferredPayment.test(text),
+                // - hasPromo: có chứa từ khoá ưu đãi (PROMO_RE: giảm, hoàn tiền, cashback, voucher...) không
                 hasPromo: PROMO_RE.test(text),
+                // - selected: đang được chọn sẵn hay chưa (isChecked nếu có radio, isActiveLike nếu không)
                 selected: byRadio ? isChecked(marker) : isActiveLike(item),
             };
         });
