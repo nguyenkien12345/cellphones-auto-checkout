@@ -1157,43 +1157,63 @@
         return norm(pick.el.textContent);
     }
 
-    /** Trả về text của lựa chọn đã chọn, hoặc null nếu không chọn được. */
+    /** Tự động chọn giá trị mong muốn cho 1 ô dropdown theo tên nhãn (labelText), hỗ trợ cả <select> chuẩn lẫn dropdown custom */
     /**
      * @param {string[]} targets  Danh sách tên khớp.
      * @param {'alias'|'priority'} opts.mode  'alias': các tên đều tương đương (Quận Gò Vấp = Gò Vấp), giá trị hiện tại
      *   khớp bất kỳ tên nào là xong. 'priority': thứ tự ưu tiên (cửa hàng), chỉ bỏ qua khi đang chọn đúng mục đầu tiên.
      */
     async function selectDropdown(labelText, targets, { timeout = CONFIG.waitTimeoutMs, allowAny = false, mode = 'alias' } = {}) {
+        // - Tìm ô dropdown (locateField)
         const found = await waitFor(() => locateField(labelText), { timeout });
         if (!found) {
             log.warn(`Không thấy ô "${labelText}".`);
             return null;
         }
 
+        // + Kiểm tra xem đã chọn sẵn đúng giá trị chưa
+        // - mode === 'alias' (Tỉnh/Quận): chỉ cần current khớp bất kỳ tên nào trong targets (vd "TP HCM" hay "Gò Vấp") → xong luôn, khỏi mở lại dropdown
+        // - mode === 'priority' (Cửa hàng): chỉ bỏ qua khi current khớp đúng ưu tiên #1 (targets.slice(0, 1), tức "Quang Trung"); nếu đang chọn "Nguyễn Oanh" thì vẫn mở dropdown kiểm tra xem "Quang Trung" có hàng không
         const current = readFieldValue(found);
         if (matchesAny(current, mode === 'priority' ? targets.slice(0, 1) : targets)) {
             log.info(`"${labelText}" đã là "${current}".`);
             return current;
         }
 
-        // Ô phụ thuộc (Quận phụ thuộc Tỉnh) có thể disabled trong lúc load.
+        // - Chờ tối đa 4 giây để ô phụ thuộc (VD Quận chờ Tỉnh) load xong và hết bị disabled
         await waitFor(() => !isDisabledEl(found.trigger), { timeout: 4000 });
 
         if (found.trigger.tagName === 'SELECT') return selectNative(found.trigger, targets, allowAny);
 
+        // + Mở dropdown custom & lấy danh sách lựa chọn mới xuất hiện:
+        // - Chụp danh sách option cũ
         const before = new Set(visibleOptions());
+
+        // - click found.trigger → chờ xuất hiện option mới
         safeClick(found.trigger);
+
+        // - Không mở được thì bấm Esc cho gọn và trả null
         const opened = await waitFor(() => visibleOptions().some((o) => !before.has(o)), { timeout: 4000 });
         if (!opened) {
             log.warn(`Dropdown "${labelText}" không mở / không có lựa chọn.`);
             pressEscape();
             return null;
         }
-        await sleep(300); // chờ list load đủ (có thể đến từ API)
 
+        // -  Mở được thì nghỉ 300ms cho API load đủ danh sách
+        await sleep(300);
+
+        // - Lọc lấy các option mới mở ra
+        // - !before.has(o): bỏ mọi thẻ li / item vốn đã hiện sẵn trước khi bấm mở
+        // - !found.label.contains(o): tránh lấy nhầm thẻ con nằm bên trong chính nhãn label của ô dropdown đó. loại bỏ o nếu nó chính là nhãn label (hoặc thẻ con của label) — phòng trường hợp khi mở dropdown, Vue re-render lại thẻ nhãn (vd <label class="field-item">Quận/Huyện</label>) khiến nó bị coi là phần tử mới và lọt nhầm vào danh sách lựa chọn options
+        // VD
+        // - o là <label>Quận/Huyện</label>: found.label.contains(o) = true (vì chính nó chứa nó) → đảo dấu ! thành false → Loại ❌
+        // - o là <li>Quận Gò Vấp</li>: found.label.contains(o) = false (nằm riêng bên ngoài) → đảo dấu ! thành true → Giữ ✅
         const options = visibleOptions().filter((o) => !before.has(o) && !found.label.contains(o));
         let pick = pickByPriority(options, targets);
+
         if (!pick && allowAny && options[0]) pick = { el: options[0], target: norm(options[0].textContent) };
+
         if (!pick) {
             log.warn(`"${labelText}": không có lựa chọn ưu tiên. Có:`, options.map((o) => norm(o.textContent)));
             pressEscape();
@@ -1201,16 +1221,23 @@
         }
 
         const chosen = norm(pick.el.textContent);
+
+        // - Click pick.el, rồi waitFor tối đa 3 giây kiểm tra lại readFieldValue xem ô đã thực sự hiển thị đúng giá trị vừa chọn chưa
         safeClick(pick.el);
         const ok = await waitFor(
             () => {
                 const f = locateField(labelText);
+                // - Kiểm tra ô dropdown f vẫn còn trên trang và giá trị đang hiển thị bên trong đã thực sự đổi sang pick.target hay chưa
+                // VD: Vừa click "59 Quang Trung" (pick.target = "Quang Trung") → đọc lại readFieldValue(f) ra "59 Quang Trung, Gò Vấp" → khớp matchesAny → trả về true
                 return f && matchesAny(readFieldValue(f), [pick.target]);
             },
             { timeout: 3000 }
         );
         if (!ok) log.warn(`Đã click "${chosen}" cho "${labelText}" nhưng chưa xác nhận được giá trị.`);
+
+        // - Nghỉ stepDelayMs (500ms) để dropdown phụ thuộc tiếp theo (vd Quận/Cửa hàng) kịp cập nhật rồi trả về chosen
         await sleep(CONFIG.stepDelayMs);
+
         return chosen;
     }
 
@@ -1410,7 +1437,9 @@
         report.push(`Thanh toán: ${chosen.name}`);
     }
 
+    // === Điều phối toàn bộ quy trình tự động trên trang `/cart/payment-info` theo đúng thứ tự: Chờ trang tải -> Nhận tại cửa hàng -> Tỉnh -> Quận -> Cửa hàng ưu tiên -> Áp mã lần 2 -> Chọn thanh toán có ưu đãi (Không bấm đặt hàng) ===
     async function handlePayment(report) {
+        // - Chờ thấy mục "Chọn hình thức nhận hàng" hoặc "Chọn phương thức thanh toán"
         await step(
             'Chờ trang thanh toán tải',
             async () => {
@@ -1422,12 +1451,13 @@
             { critical: true }
         );
 
+        // - Chuyển sang tab nhận tại cửa hàng (nếu đang chọn sẵn thì bỏ qua)
         await step('Chọn Nhận tại cửa hàng', selectPickup);
 
         const province = await step('Chọn Tỉnh/Thành phố', () => selectDropdown('tỉnh/thành phố', CONFIG.province));
+
         const district = province && (await step('Chọn Quận/Huyện', () => selectDropdown('quận/huyện', CONFIG.district)));
         if (district) {
-            // Ô "Cửa hàng" chỉ xuất hiện khi quận có cửa hàng còn hàng.
             const store = await step('Chọn cửa hàng', () =>
                 selectDropdown('cửa hàng', CONFIG.storePriority, {
                     timeout: 6000,
@@ -1441,6 +1471,7 @@
         }
 
         await step('Áp mã giảm giá (lần 2)', () => applyBestVoucher(report));
+
         await step('Chọn phương thức thanh toán', () => selectPaymentMethod(report));
     }
 
