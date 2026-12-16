@@ -584,7 +584,7 @@
         // + Các thuộc tính giúp sự kiện giả lập giống hệt sự kiện do trình duyệt tạo khi bạn click thật
         // - bubbles: (nổi bọt) cho phép sự kiện lan từ thẻ con target ngược lên lần lượt các thẻ cha → ông → document
         // - cancelable: Cho phép code của trang web gọi ev.preventDefault() để chặn hành vi mặc định (vd thẻ <a> dùng để mở popup thay vì nhảy link). Nếu không truyền, mặc định JS đặt cancelable: false khiến preventDefault() của Vue/Nuxt bị vô hiệu
-        // - view: window: Gắn đối tượng cửa sổ trình truyệt hiện tại (window) vào sự kiện (theo chuẩn UIEvent), tránh lỗi ở một số thư viện UI có đọc ev.view để xử lý focus/toạ độ
+        // - view: window: Gắn đối tượng cửa sổ trình duyệt hiện tại (window) vào sự kiện (theo chuẩn UIEvent), tránh lỗi ở một số thư viện UI có đọc ev.view để xử lý focus/toạ độ
         // - button: Báo hiệu đây là nút chuột trái (0 = chuột trái, 1 = chuột giữa, 2 = chuột phải)
         const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
         try {
