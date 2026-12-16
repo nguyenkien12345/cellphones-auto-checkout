@@ -21,22 +21,32 @@
      * CẤU HÌNH
      * ============================================================ */
     const CONFIG = Object.freeze({
-        // Các tên thay thế, khớp không phân biệt hoa thường / dấu.
+        // === Cấu hình địa điểm nhận hàng ===
         province: ['Hồ Chí Minh', 'TP HCM', 'HCM'],
         district: ['Quận Gò Vấp', 'Gò Vấp'],
+        // - storePriority: Thứ tự ưu tiên chọn chi nhánh
         storePriority: ['Quang Trung', 'Nguyễn Oanh', 'Lê Quang Định'],
-        // Không có chi nhánh ưu tiên nào thì có chọn đại cửa hàng đầu tiên không?
+        // - allowAnyStoreFallback: Nếu cả 3 chi nhánh trên đều hết hàng, false = để trống cho bạn tự chọn; true = chọn tạm chi nhánh đầu tiên còn hàng
         allowAnyStoreFallback: false,
 
+        // === Cấu hình phương thức thanh toán ===
+        // - preferredPayment: Regex nhận diện ví ưu tiên (VD: /momo/) khi nó có ưu đãi
         preferredPayment: /momo/,
-        // Không có phương thức nào có ưu đãi thì vẫn chọn MoMo?
+        // - fallbackToPreferredPayment: Nếu không có phương thức nào ưu đãi, false = để bạn tự chọn; true = vẫn tự chọn MoMo
         fallbackToPreferredPayment: false,
 
+        // === Cấu hình thời gian chờ & an toàn ===
+        // - stepDelayMs: Nghỉ ngắn sau mỗi thao tác để giao diện Vue/Nuxt/Next kịp cập nhật
         stepDelayMs: 500,
+        // - waitTimeoutMs: Thời gian chờ tối đa cho các phần tử DOM/popup xuất hiện
         waitTimeoutMs: 8000,
+        // - navigationTimeoutMs: Thời gian chờ tối đa sau khi bấm MUA NGAY để chuyển từ /cart sang /cart/payment-info
         navigationTimeoutMs: 12000,
-        stateTtlMs: 3 * 60 * 1000, // trạng thái "đang chạy" tự hết hạn sau 3 phút không hoạt động
-        maxVisitsPerRoute: 2,      // chống vòng lặp cart <-> payment-info
+        // - stateTtlMs: Hạn sử dụng của trạng thái đang chạy trong sessionStorage — quá 3 phút không hoạt động thì tự huỷ để lần sau quay lại trang không bất ngờ tự chạy tiếp
+        stateTtlMs: 3 * 60 * 1000,
+        // - maxVisitsPerRoute (2): Tối đa 2 lần vào cùng 1 route trong 1 phiên chạy - chặn vòng lặp vô hạn nếu web tự redirect qua lại giữa /cart và /cart/payment-info 
+        maxVisitsPerRoute: 2,
+        // - debug: false = ẩn log.debug cho gọn Console; bật true khi cần soi lỗi chi tiết
         debug: false,
     });
 
