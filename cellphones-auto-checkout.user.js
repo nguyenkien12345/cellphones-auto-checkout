@@ -538,15 +538,21 @@
      */
     function safeClick(el, { force = false, trustedScope = null } = {}) {
         if (!el || !el.isConnected || ui.contains(el)) return false;
+
         if (!force && isDisabledEl(el)) {
             log.debug('Bỏ qua click phần tử disabled', el);
             return false;
         }
 
-        // Chốt chặn cứng: không bao giờ bấm nút đặt hàng/thanh toán cuối cùng.
+        // - Bình thường ở trang payment-info, safeClick chặn cứng mọi nút có chữ "Xác nhận" / "Hoàn tất" / "Đặt hàng" để không bao giờ thanh toán nhầm
+        // - Nhưng nút đồng ý bên trong popup mã giảm giá đôi khi cũng tên là "Xác nhận" hoặc "Hoàn tất"
+        // - Truyền { trustedScope: modal } nghĩa là: "Riêng nút nằm bên trong đúng popup voucher này thì cho phép bấm; còn mọi nút 'Xác nhận'/'Hoàn tất' khác ở ngoài (kể cả popup xác nhận đặt hàng của web) vẫn bị chặn cứng!"
+        // - trustedScope là "vùng DOM đáng tin cậy" (cụ thể là chính thẻ popup voucher modal mà script vừa chủ động mở ra)
         if (getRoute() === 'payment') {
             const btn = el.closest('button, a, [role="button"]') || el;
+
             const trusted = !!trustedScope && trustedScope.isConnected && trustedScope.contains(btn);
+
             if (!trusted && FORBIDDEN_FINAL_RE.test(norm(btn.textContent))) {
                 log.error('Đã chặn click vào nút thanh toán cuối:', norm(btn.textContent));
                 return false;
@@ -554,29 +560,42 @@
         }
 
         try {
+            // + Tự động cuộn trang để đưa phần tử el vào tầm nhìn trước khi click
+            // - block: 'center' (chiều dọc): Đưa el ra chính giữa màn hình — tránh bị thanh header dính phía trên hoặc thanh tổng tiền dính phía dưới che mất (giúp elementFromPoint ngay sau đó bắn trúng đúng el)
+            // - inline: 'nearest' (chiều ngang): Nếu el đã nằm gọn trong khung ngang rồi thì đứng yên không cuộn ngang; chỉ cuộn ít nhất có thể nếu bị khuất ra mép trái/phải
             el.scrollIntoView({ block: 'center', inline: 'nearest' });
         } catch (_) { /* phần tử SVG cũ có thể không hỗ trợ */ }
 
-        // Click vào đúng phần tử nằm trên cùng tại tâm (giống người dùng thật),
-        // tránh trúng nút "X" xoá giá trị của dropdown.
+        // - Click vào đúng phần tử nằm trên cùng tại tâm (giống người dùng thật), tránh trúng nút "X" xoá giá trị của dropdown
         let target = el;
         const r = el.getBoundingClientRect();
         let x = 0;
         let y = 0;
+        // - Tính toạ độ chính giữa của el rồi tìm đúng thẻ con đang nằm trên cùng tại điểm giữa đó để click (giống người dùng trỏ chuột vào tâm nút)
         if (r.width > 0 && r.height > 0) {
             x = r.left + r.width / 2;
             y = r.top + r.height / 2;
+
             const hit = document.elementFromPoint(x, y);
+            // - Nếu hit đúng là con bên trong el (VD <span> chữ ở giữa nút) thì click thẳng vào hit
             if (hit && el.contains(hit)) target = hit;
         }
 
+        // + Các thuộc tính giúp sự kiện giả lập giống hệt sự kiện do trình duyệt tạo khi bạn click thật
+        // - bubbles: (nổi bọt) cho phép sự kiện lan từ thẻ con target ngược lên lần lượt các thẻ cha → ông → document
+        // - cancelable: Cho phép code của trang web gọi ev.preventDefault() để chặn hành vi mặc định (vd thẻ <a> dùng để mở popup thay vì nhảy link). Nếu không truyền, mặc định JS đặt cancelable: false khiến preventDefault() của Vue/Nuxt bị vô hiệu
+        // - view: window: Gắn đối tượng cửa sổ trình truyệt hiện tại (window) vào sự kiện (theo chuẩn UIEvent), tránh lỗi ở một số thư viện UI có đọc ev.view để xử lý focus/toạ độ
+        // - button: Báo hiệu đây là nút chuột trái (0 = chuột trái, 1 = chuột giữa, 2 = chuột phải)
         const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
         try {
+            // - Gửi lần lượt pointerdown → mousedown → pointerup → mouseup → target.click() để mọi thư viện UI (Vue/Nuxt/HeadlessUI/dropdown custom chỉ nghe mousedown/pointerdown) đều nhận click bình thường
             target.dispatchEvent(new PointerEvent('pointerdown', opts));
             target.dispatchEvent(new MouseEvent('mousedown', opts));
             target.dispatchEvent(new PointerEvent('pointerup', opts));
             target.dispatchEvent(new MouseEvent('mouseup', opts));
+
             target.click();
+
             return true;
         } catch (e) {
             log.warn('Click thất bại', e);
