@@ -998,11 +998,11 @@
         // - Trong RegExp, mấy ký tự như ., *, +, ?, (, ), [, ] là lệnh đặc biệt, không phải chữ bình thường. escapeRe làm nhiệm vụ bằng cách thêm dấu \ đằng trước để RegExp coi chúng là chữ thường
 
         // VD: Nếu không dùng escapeRe thì: new RegExp("^TP (HCM)$").test("TP (HCM)")  // -> false
-        // - Vì RegExp hiểu (...) là cú pháp gom nhóm, nên nó đi tìm "TP HCM" chứ không tìm dấu ngoặc đơn! Nếu chuỗi lỡ có mỗi 1 dấu ( lẻ như "TP (HCM" thì còn crash luôn SyntaxError)
+        // - Vì RegExp hiểu (...) là cú pháp gom nhóm, nên nó đi tìm "TP HCM" chứ không tìm dấu ngoặc đơn! Nếu chuỗi lỡ có mỗi 1 dấu ( lẻ như "TP (HCM" thì còn crash luôn SyntaxError
         const label = findByText(new RegExp(`^${escapeRe(labelText)}\\s*\\*?$`), { maxLen: 40 });
         if (!label) return null;
 
-        // - Lấy tên 2 trường còn lại (VD đang tìm "tỉnh/thành phố" thì others = ["quận/huyện", "cửa hàng"] để làm ranh giới chặn
+        // - Lấy tên 2 trường còn lại (VD đang tìm "tỉnh/thành phố" thì others = ["quận/huyện", "cửa hàng"]) để làm ranh giới chặn
         const others = FIELD_LABELS.filter((l) => l !== labelText);
 
         let node = label;
@@ -1040,7 +1040,7 @@
     // Output: <input type="text" value="Quận Gò Vấp" />
     function pickTrigger(field, label) {
         // + Quét mọi thẻ khớp TRIGGER_SEL trong field, rồi loại bỏ:
-        // - c !== label: Không lấy chính thẻ label
+        // - c !== label: không lấy chính thẻ label
         // - !c.contains(label): không lấy thẻ cha bọc luôn cả label
         // - !label.contains(c): không lấy thẻ con nằm bên trong label
         // - !/clear|close/i.test(classOf(c): không lấy nút dấu ✕ xoá giá trị (thường có class select-clear / close)
