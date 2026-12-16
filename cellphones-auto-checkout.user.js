@@ -566,18 +566,16 @@
             el.scrollIntoView({ block: 'center', inline: 'nearest' });
         } catch (_) { /* phần tử SVG cũ có thể không hỗ trợ */ }
 
-        // - Click vào đúng phần tử nằm trên cùng tại tâm (giống người dùng thật), tránh trúng nút "X" xoá giá trị của dropdown
         let target = el;
         const r = el.getBoundingClientRect();
         let x = 0;
         let y = 0;
-        // - Tính toạ độ chính giữa của el rồi tìm đúng thẻ con đang nằm trên cùng tại điểm giữa đó để click (giống người dùng trỏ chuột vào tâm nút)
+        // - Tính toạ độ chính giữa của el rồi tìm đúng thẻ con đang nằm trên cùng tại điểm giữa đó để click (giống người dùng trỏ chuột vào tâm nút), tránh trúng nút "X" xoá giá trị của dropdown
         if (r.width > 0 && r.height > 0) {
             x = r.left + r.width / 2;
             y = r.top + r.height / 2;
 
             const hit = document.elementFromPoint(x, y);
-            // - Nếu hit đúng là con bên trong el (VD <span> chữ ở giữa nút) thì click thẳng vào hit
             if (hit && el.contains(hit)) target = hit;
         }
 
@@ -622,7 +620,6 @@
             ctrl,
         ].filter(Boolean);
 
-        // - new Set(candidates): lọc trùng (vd ctrl đã nằm ở #1 rồi thì không thử lại ở #5)
         for (const c of new Set(candidates)) {
             // - Click từng ứng viên (khi tới chính ctrl, truyền force: true để vẫn thử click kể cả khi có class giả disabled)
             safeClick(c, { force: c === ctrl });
@@ -995,29 +992,70 @@
         'select, [role="combobox"], input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), [class*="select"], [class*="Select"], [class*="dropdown"]';
     const OPTION_SEL = '[role="option"], li, [class*="option"], [class*="item"]';
 
+    // === Từ tên nhãn (VD "tỉnh/thành phố"), leo ngược tối đa 5 cấp thẻ cha để tìm đúng khung chứa (field) và ô bấm mở dropdown (trigger) của riêng trường đó
     function locateField(labelText) {
+        // - Tìm thẻ nhãn khớp đúng labelText, cho phép có thêm dấu * bắt buộc ở cuối (VD "Quận/Huyện" hay "Quận/Huyện *" đều khớp)
+        // - Trong RegExp, mấy ký tự như ., *, +, ?, (, ), [, ] là lệnh đặc biệt, không phải chữ bình thường. escapeRe làm nhiệm vụ bằng cách thêm dấu \ đằng trước để RegExp coi chúng là chữ thường
+
+        // VD: Nếu không dùng escapeRe thì: new RegExp("^TP (HCM)$").test("TP (HCM)")  // -> false
+        // - Vì RegExp hiểu (...) là cú pháp gom nhóm, nên nó đi tìm "TP HCM" chứ không tìm dấu ngoặc đơn! Nếu chuỗi lỡ có mỗi 1 dấu ( lẻ như "TP (HCM" thì còn crash luôn SyntaxError)
         const label = findByText(new RegExp(`^${escapeRe(labelText)}\\s*\\*?$`), { maxLen: 40 });
         if (!label) return null;
+
+        // - Lấy tên 2 trường còn lại (VD đang tìm "tỉnh/thành phố" thì others = ["quận/huyện", "cửa hàng"] để làm ranh giới chặn
         const others = FIELD_LABELS.filter((l) => l !== labelText);
+
         let node = label;
+
         for (let i = 0; i < 5 && node.parentElement; i++) {
             node = node.parentElement;
             const t = norm(node.textContent);
-            if (others.some((l) => t.includes(l))) break; // đã leo sang field khác
+
+            // - Nếu thẻ cha đã ôm luôn tên trường khác thì dừng ngay, tránh lấy nhầm dropdown của ô bên cạnh
+            if (others.some((l) => t.includes(l))) break;
+
             const trigger = pickTrigger(node, label);
             if (trigger) return { label, field: node, trigger };
         }
+
         return null;
     }
 
+    // === Trong khung của 1 ô nhập (VD khung "Quận/Huyện"), thường có rất nhiều thẻ con lồng nhau (label, div, input, nút × xoá...) — pickTrigger làm nhiệm vụ nhặt ra đúng 1 thẻ chuẩn nhất để bấm mở dropdown (ưu tiên <select> → combobox → <input> → div dropdown), tránh bấm nhầm vào chữ nhãn hay nút × xoá giá trị ===
+    // VD:
+    //  <div class="form-group">
+    //      <label class="select-label">Quận/Huyện *</label>      <!-- label -->
+    //      <div class="select-box">                              <!-- khớp [class*="select"] -->
+    //          <input type="text" value="Quận Gò Vấp" />         <!-- khớp input -->
+    //          <button class="select-clear">×</button>           <!-- khớp [class*="select"] nhưng dính "clear" -->
+    //      </div>
+    //  </div>
+
+    // Bước 1: querySelectorAll(TRIGGER_SEL) bắt được 4 thẻ: <label>, <div class="select-box">, <input>, <button class="select-clear">
+    // - <label> bị loại vì c === label
+    // - <button class="select-clear"> bị loại vì dính /clear|close/i
+    // - Còn lại cands = [<div class="select-box">, <input>]
+
+    // Bước 2: So thứ tự ưu tiên: không có <select> và combobox → tới ưu tiên #3 (input đang hiện) → chốt lấy <input> (thay vì <div> ở ưu tiên #4)
+    // Output: <input type="text" value="Quận Gò Vấp" />
     function pickTrigger(field, label) {
+        // + Quét mọi thẻ khớp TRIGGER_SEL trong field, rồi loại bỏ:
+        // - c !== label: Không lấy chính thẻ label
+        // - !c.contains(label): không lấy thẻ cha bọc luôn cả label
+        // - !label.contains(c): không lấy thẻ con nằm bên trong label
+        // - !/clear|close/i.test(classOf(c): không lấy nút dấu ✕ xoá giá trị (thường có class select-clear / close)
         const cands = [...field.querySelectorAll(TRIGGER_SEL)].filter(
             (c) => c !== label && !c.contains(label) && !label.contains(c) && !/clear|close/i.test(classOf(c))
         );
+
         return (
+            // - <select> chuẩn HTML vì thao tác trực tiếp bằng selectNative siêu ổn định
             cands.find((c) => c.tagName === 'SELECT') ||
+            // - dropdown custom chuẩn ARIA
             cands.find((c) => c.getAttribute('role') === 'combobox') ||
+            // - ô <input> đang hiện
             cands.find((c) => c.tagName === 'INPUT' && isVisible(c)) ||
+            // - bất kỳ div/button nào khác có class select/dropdown đang hiện
             cands.find(isVisible) ||
             null
         );
@@ -1179,19 +1217,45 @@
     /* ============================================================
      * TRANG PAYMENT-INFO
      * ============================================================ */
+    // === Chuyển hình thức nhận hàng sang tab "Nhận tại cửa hàng" (nếu đang chọn sẵn thì bỏ qua), rồi chờ form chọn Tỉnh/Quận hiện ra ===
+    // VD
+    //  <div class="delivery-tabs">
+    //      <button class="tab">
+    //          <span>Nhận tại cửa hàng</span>
+    //      </button>
+    //      <button class="tab is-active">
+    //          <span>Giao hàng tận nơi</span>
+    //      </button>
+    //  </div>
+
+    // - B1: tab = <span>Nhận tại cửa hàng</span>
+    // - B2: clickable = <button class="tab">...</button> (leo lên thẻ nút bọc ngoài <span>)
+    // - B3: Kiểm tra đã chọn sẵn chưa: isActiveLike(clickable) là false và chưa có ô "Cửa hàng" → chưa chọn
+    // - B4: Gọi safeClick(clickable) → click chuyển sang "Nhận tại cửa hàng"
+    // - B5: Chờ waitFor thấy ô "Tỉnh/Thành phố" hiện ra (hoặc nút có class is-active) → nghỉ 500ms → xong!
     async function selectPickup() {
         const tab = await waitFor(() => findByText(/^nhận tại cửa hàng$/), { timeout: 5000 });
         if (!tab) {
             log.warn('Không thấy lựa chọn "Nhận tại cửa hàng".');
             return;
         }
+
+        // - Vì findByText trả về thẻ sâu nhất (VD <span>), nên tìm ngược lên thẻ nút/tab/label gần nhất để bấm cho chắc ăn
         const clickable = tab.closest('button, [role="tab"], [role="radio"], label, a') || tab;
+
+        // - Kiểm tra xem trang đã ở sẵn chế độ "Nhận tại cửa hàng" chưa (tab đang active hoặc ô chọn "Cửa hàng" đã hiện sẵn). Nếu rồi thì thoát luôn, khỏi click thừa
         if (isActiveLike(clickable) || locateField('cửa hàng')) {
             log.info('Đang ở chế độ Nhận tại cửa hàng.');
             return;
         }
+
+        // - Click chuyển tab
         safeClick(clickable);
+
+        // - Chờ tối đa 4 giây cho tới khi ô "Tỉnh/Thành phố" hiện ra (hoặc tab đổi sang active)
         await waitFor(() => locateField('tỉnh/thành phố') || isActiveLike(clickable), { timeout: 4000 });
+
+        // - Chờ cho form ổn định trước khi chọn Tỉnh/Quận/Cửa hàng
         await sleep(CONFIG.stepDelayMs);
     }
 
