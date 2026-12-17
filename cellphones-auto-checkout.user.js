@@ -308,9 +308,13 @@
             el.getAttribute('aria-disabled') === 'true' ||
             /(^|[\s_-])(is-)?disabled($|[\s_-])/i.test(classOf(el)));
 
+    // === Kiểm tra phần tử el (hoặc 2 cấp thẻ cha gần nhất của nó) có đang ở trạng thái được chọn/active không qua aria hoặc tên class ===
     const isActiveLike = (el) => {
+        // - Leo lên tối đa 3 cấp: Kiểm tra chính el (i = 0), cha (i = 1), và ông (i = 2) — vì nhiều giao diện gắn class active/selected ở thẻ bọc ngoài chứ không gắn trực tiếp lên thẻ chữ/nút bên trong
         for (let n = el, i = 0; n && i < 3; n = n.parentElement, i++) {
+            // - Có bất kỳ thuộc tính aria-selected="true", aria-pressed="true" hoặc aria-checked="true" nào không
             if (['aria-selected', 'aria-pressed', 'aria-checked'].some((a) => n.getAttribute?.(a) === 'true')) return true;
+            // - Có khớp các class kiểu active, is-active, tab-selected, item_checked (không phân biệt hoa thường, tránh khớp nhầm từ ghép như inactive) không
             if (/(^|[\s_-])(is-)?(active|selected|checked)($|[\s_-])/i.test(classOf(n))) return true;
         }
         return false;
@@ -980,34 +984,52 @@
         const status = await step(
             'Chờ giỏ hàng tải',
             () =>
+                // - Kiểm tra 3 trạng thái: thấy nút "Tất cả" → 'ready'; thấy chữ giỏ hàng trống (EMPTY_CART_RE) → 'empty'; quá giờ chưa thấy cả 2 → null
                 waitFor(() => (findSelectAll() ? 'ready' : findByText(EMPTY_CART_RE, { maxLen: 150 }) ? 'empty' : null)),
             { critical: true }
         );
-        if (status === 'empty') throw new StopError('Giỏ hàng đang trống.');
-        if (!status) throw new StopError('Không tải được giỏ hàng (chưa đăng nhập hoặc giao diện đã thay đổi).');
+
+        if (status === 'empty') {
+            throw new StopError('Giỏ hàng đang trống.');
+        }
+
+        if (!status) {
+            throw new StopError('Không tải được giỏ hàng (chưa đăng nhập hoặc giao diện đã thay đổi).');
+        }
 
         await step('Chọn tất cả sản phẩm', async () => {
             const sa = findSelectAll();
             if (sa && sa.cb && !isDisabledEl(sa.cb)) {
-                if (!(await clickToggle(sa.cb, sa.label, true))) log.warn('Không tick được "Tất cả".');
+                if (!(await clickToggle(sa.cb, sa.label, true))) {
+                    log.warn('Không tick được "Tất cả".');
+                }
             } else if (sa) {
+                // - Nếu không tìm thấy cb thì click thẳng sa.label
                 safeClick(sa.label);
             }
+
             await sleep(CONFIG.stepDelayMs);
 
+            // - Lấy lại nút "Tất cả" bản mới nhất (phòng trường hợp Vue vừa render lại DOM sau khi click)
             const fresh = findSelectAll();
+            // - Quét danh sách checkbox của riêng các dòng sản phẩm (đã loại nút "Tất cả" và các checkbox bảo hành/hoá đơn)
             const items = productCheckboxes(fresh);
+
+            // - Đếm số sản phẩm bị disabled (skipped, do hết hàng/ngừng bán) để ghi cảnh báo vào report
             const skipped = items.filter(isDisabledEl).length;
 
-            // Chỉ tick bù khi "Tất cả" thất bại; chỉ tick checkbox của dòng sản phẩm,
-            // không bao giờ đụng checkbox dịch vụ (bảo hành mở rộng, xuất hoá đơn...).
+            // - Chỉ tick bù khi "Tất cả" thất bại; chỉ tick checkbox của dòng sản phẩm, không bao giờ đụng checkbox dịch vụ (bảo hành mở rộng, xuất hoá đơn...)
             const selectAllOk = !!(fresh && fresh.cb && isChecked(fresh.cb));
             if (!selectAllOk) {
                 log.warn('"Tất cả" chưa được tick, tick từng sản phẩm.');
                 for (const cb of items) {
-                    if (!isDisabledEl(cb) && !isChecked(cb)) await clickToggle(cb, null, true);
+                    // - Nếu sản phẩm còn khả dụng (không bị disabled) và chưa được tick thì tick chọn nó
+                    if (!isDisabledEl(cb) && !isChecked(cb)) {
+                        await clickToggle(cb, null, true);
+                    }
                 }
             }
+
             if (skipped) {
                 log.warn(`${skipped} sản phẩm không chọn được (hết hàng/ngừng bán).`);
                 report.push(`${skipped} SP không chọn được`);
@@ -1019,13 +1041,26 @@
         await step(
             'Bấm MUA NGAY',
             async () => {
+                // - Chờ tối đa 6 giây tìm nút MUA NGAY (n) với n > 0
                 const buy = await waitFor(findBuyButton, { timeout: 6000 });
-                if (!buy) throw new StopError('Nút MUA NGAY chưa khả dụng (chưa chọn được sản phẩm nào?).');
+                if (!buy) {
+                    throw new StopError('Nút MUA NGAY chưa khả dụng (chưa chọn được sản phẩm nào?).');
+                }
+
                 log.info(`Bấm MUA NGAY (${buy.count} sản phẩm)...`);
+
                 const fromPath = location.pathname;
-                if (!safeClick(buy.el)) throw new StopError('Không bấm được nút MUA NGAY.');
+
+                if (!safeClick(buy.el)) {
+                    throw new StopError('Không bấm được nút MUA NGAY.');
+                }
+
+                // - Chờ cho location.pathname đổi sang trang khác (/cart/payment-info). Không chuyển được thì dừng và báo người dùng kiểm tra thông báo trên trang
                 const moved = await waitFor(() => location.pathname !== fromPath, { timeout: CONFIG.navigationTimeoutMs });
-                if (!moved) throw new StopError('Đã bấm MUA NGAY nhưng không chuyển trang – xem thông báo trên trang.');
+
+                if (!moved) {
+                    throw new StopError('Đã bấm MUA NGAY nhưng không chuyển trang – xem thông báo trên trang.');
+                }
             },
             { critical: true }
         );
