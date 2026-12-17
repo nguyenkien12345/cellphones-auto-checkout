@@ -737,33 +737,80 @@
     const VOUCHER_APPLIED_TEXT = /^(bỏ chọn|đã áp dụng|đang áp dụng|đã chọn)$/;
     const VOUCHER_INELIGIBLE = /(không đủ điều kiện|chưa đủ điều kiện|chưa thỏa|chưa đạt|không áp dụng|hết hạn|hết lượt|đã hết|mua thêm)/;
 
+    // === Quét popup modal để gom danh sách các thẻ voucher đang hiển thị, phân biệt 2 kiểu UI (tick radio/checkbox hoặc bấm nút "Áp dụng") ===
+    // - Mỗi thẻ trả về { action, card, text, selected, usable, mode } để applyBestVoucher chấm điểm và chọn mã giảm nhiều nhất
     function collectVoucherCards(modal) {
+        // + Xác định kiểu tương tác (mode) & gom nút chọn (actions):
+        // - Ưu tiên tìm radio/checkbox bên trong modal → nếu có thì mode = 'select'
         let mode = 'select';
         let actions = [...modal.querySelectorAll(`${RADIO_SEL}, ${CHECKBOX_SEL}`)];
         if (!actions.length) {
+            // - Nếu không có radio/checkbox → chuyển sang mode = 'button', tìm các nút đang hiện có chữ khớp VOUCHER_ACTION_TEXT (áp dụng, chọn, dùng ngay, bỏ chọn, đã áp dụng...)
             mode = 'button';
             actions = [...modal.querySelectorAll('button, a, [role="button"]')].filter(
                 (b) => isVisible(b) && VOUCHER_ACTION_TEXT.test(norm(b.textContent))
             );
         }
+
         const countIn = (node) => actions.reduce((n, a) => n + (node.contains(a) ? 1 : 0), 0);
 
         const cards = actions.map((action) => {
             let card = action;
+
+            // - Dùng countIn + vòng while leo ngược lên thẻ cha chừng nào chưa chạm modal và thẻ cha vẫn chỉ chứa đúng 1 action → card ôm trọn nội dung mô tả của riêng voucher đó
+            // VD
+            //  <div class="voucher-modal">                         <!-- modal (countIn = 2) -->
+            //      <div class="voucher-list">                      <!-- countIn = 2 -> DỪNG LEO! -->
+            //          <div class="voucher-card">                  <!-- countIn = 1 -> CHỐT `card` Ở ĐÂY! -->
+            //              <div>Giảm 200k đơn từ 2 triệu</div>
+            //              <div class="btn-wrap">                  <!-- countIn = 1 -> leo tiếp -->
+            //                  <button>Áp dụng</button>            <!-- điểm bắt đầu: `action` -->
+            //              </div>
+            //          </div>
+            //          <div class="voucher-card">                 <!-- voucher #2 -->
+            //              <div>Giảm 100k</div>
+            //              <button>Áp dụng</button>
+            //          </div>
+            //      </div>
+            //  </div>
+
+            // + Chạy vòng while từ <button>Áp dụng</button> của voucher #1:
+            // 1: Cha là <div class="btn-wrap"> (countIn = 1) → leo lên card = btn-wrap.
+            // 2: Cha là <div class="voucher-card"> (countIn = 1) → leo lên card = voucher-card.
+            // 3: Cha là <div class="voucher-list"> (countIn = 2, chứa cả nút của voucher #2) → DỪNG!
+            // → Kết quả: card dừng chính xác ở <div class="voucher-card"> (ôm trọn chữ "Giảm 200k đơn từ 2 triệu" của riêng voucher #1, không dính chữ của voucher #2)
             while (card.parentElement && card.parentElement !== modal && countIn(card.parentElement) === 1) {
                 card = card.parentElement;
             }
+
+            // - Đọc trạng thái selected và tính khả dụng usable
             const text = norm(card.innerText || card.textContent);
+
+            // - mode === 'select' → kiểm tra ô tick đang được chọn
+            // - mode === 'button' → kiểm tra chữ nút đang là "bỏ chọn" / "đã áp dụng" / "đã chọn" hoặc thẻ card đang có class/ARIA active
             const selected =
                 mode === 'select' ? isChecked(action) : VOUCHER_APPLIED_TEXT.test(norm(action.textContent)) || isActiveLike(card);
+
             const usable =
+                // - Cả action lẫn card đều không bị disabled
                 !isDisabledEl(action) &&
                 !isDisabledEl(card) &&
+                // - text.length >= 10 → loại nút lẻ không kèm mô tả voucher
+                // VD: Ở đáy popup thường có nút <button>Áp dụng</button> đứng riêng 1 mình (chỉ có 7 ký tự, không có mô tả giảm giá). Không lọc thì nó bị gom nhầm vào danh sách thẻ voucher
                 text.length >= 10 &&
+                // - Đảm bảo không có chữ "không đủ điều kiện", "hết hạn", "hết lượt", "mua thêm"...
+                // VD: Nhiều web không gắn disabled lên nút của voucher chưa đủ điều kiện (chỉ làm mờ bằng CSS hoặc bấm vào mới hiện toast báo lỗi "Mua thêm 500k để dùng mã giảm 300k")
+                // Không có check này thì script sẽ tưởng mã "Giảm 300k (mua thêm 500k)" là mã ngon nhất rồi bấm vào đó, bỏ lỡ mã giảm 100k thật sự dùng được!
                 !VOUCHER_INELIGIBLE.test(text) &&
-                !card.querySelector('input[type="text"], input:not([type])'); // ô nhập mã thủ công
+                // - Loại ô nhập mã thủ công (vì ô nhập mã cũng hay có nút "Áp dụng" đi kèm!)
+                // VD: Đầu popup mã giảm giá lúc nào cũng có khung: [ Nhập mã giảm giá... ] [ Áp dụng ] (và đôi khi dòng placeholder hoặc chú thích kế bên có nhắc tới số tiền, VD "Nhập mã giảm đến 500k")
+                // Nên nếu không loại thẻ chứa ô <input> thì script có thể tưởng khung nhập mã thủ công là một voucher rồi bấm nút "Áp dụng" khi ô đang trống
+                !card.querySelector('input[type="text"], input:not([type])');
+
             return { action, card, text, selected, usable, mode };
         });
+
+        // - Chỉ trả về các thẻ voucher đang thực sự hiển thị trên màn hình
         return cards.filter((c) => isVisible(c.card));
     }
 
