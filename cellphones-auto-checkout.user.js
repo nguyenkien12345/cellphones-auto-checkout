@@ -980,6 +980,7 @@
         return null;
     }
 
+    // === Điều phối toàn bộ quy trình tự động trên trang /cart theo thứ tự: Chờ giỏ hàng tải -> Tick chọn tất cả sản phẩm (có tick bù an toàn) -> Áp mã giảm giá tốt nhất -> Bấm MUA NGAY và chờ chuyển trang ===
     async function handleCart(report) {
         const status = await step(
             'Chờ giỏ hàng tải',
