@@ -1464,9 +1464,10 @@
         });
     }
 
-    // == Tự động chọn phương thức thanh toán tốt nhất trên /cart/payment-info; ưu tiên MoMo nếu có ưu đãi, nếu không thì chọn phương thức khả dụng khác có mức giảm ước lượng lớn nhất (hoặc để bạn tự chọn nếu không có ưu đãi nào) ===
+    // === Tự động chọn phương thức thanh toán tốt nhất trên /cart/payment-info; ưu tiên MoMo nếu có ưu đãi, nếu không thì chọn phương thức khả dụng khác có mức giảm ước lượng lớn nhất (hoặc để bạn tự chọn nếu không có ưu đãi nào) ===
     async function selectPaymentMethod(report) {
-        // - Tìm khung phương thức thanh toán (section) & bung hết danh sách
+        // + Tìm khung phương thức thanh toán (section) & bung hết danh sách
+
         const heading = await waitFor(() => findByText(/^chọn phương thức thanh toán$/), { timeout: 5000 });
         if (!heading) {
             log.warn('Không thấy mục "Chọn phương thức thanh toán".');
@@ -1503,14 +1504,14 @@
             return;
         }
 
-        // 1) MoMo có ưu đãi  
-        // 2) phương thức khác có ưu đãi lớn nhất  
+        // 1) MoMo có ưu đãi
+        // 2) phương thức khác có ưu đãi lớn nhất
         // 3) (tuỳ chọn) MoMo
 
         // - Lấy danh sách các phương thức khả dụng
         const usable = methods.filter((m) => !m.disabled);
 
-        // - Lấy danh sách các phương thức bị disabled
+        // - Lấy danh sách các phương thức bị disabled (bị khoá do hạn mức/bảo trì)
         const disabled = methods.filter((m) => m.disabled);
 
         if (disabled.length) {
