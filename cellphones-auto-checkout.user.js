@@ -1464,18 +1464,24 @@
         });
     }
 
+    // == Tự động chọn phương thức thanh toán tốt nhất trên /cart/payment-info; ưu tiên MoMo nếu có ưu đãi, nếu không thì chọn phương thức khả dụng khác có mức giảm ước lượng lớn nhất (hoặc để bạn tự chọn nếu không có ưu đãi nào) ===
     async function selectPaymentMethod(report) {
+        // - Tìm khung phương thức thanh toán (section) & bung hết danh sách
         const heading = await waitFor(() => findByText(/^chọn phương thức thanh toán$/), { timeout: 5000 });
         if (!heading) {
             log.warn('Không thấy mục "Chọn phương thức thanh toán".');
             return;
         }
+
+        // - Leo ngược lên tối đa 5 cấp thẻ cha để khoanh đúng cái khung bọc danh sách thanh toán (section) — nhận diện bằng việc bên trong khung đó có chứa chữ "momo", "vnpay" hoặc "chuyển khoản"
+        // - Để các bước sau (bấm "Xem thêm", quét radio thanh toán) chỉ tìm trong đúng khung này, tránh bấm nhầm nút "Xem thêm" hay radio của phần khác trên trang
         const section = closestWith(heading, (a) => /momo|vnpay|chuyển khoản/.test(norm(a.textContent)), 5);
         if (!section) {
             log.warn('Không xác định được khung phương thức thanh toán.');
             return;
         }
 
+        // - Nếu có nút "Xem thêm" bên trong section → click để bung đủ các ví/ngân hàng bị ẩn rồi nghỉ 600ms
         const more = findByText(/^xem thêm$/, { root: section });
         if (more) {
             safeClick(more);
@@ -1483,40 +1489,64 @@
         }
 
         const total = readAmountByLabel(/^tổng tiền$/) ?? 0;
+
+        // - Lấy danh sách phương thức thanh toán rồi gắn thêm mức giảm ước lượng value (VNĐ) để tiện xếp hạng
         const methods = collectPaymentMethods(section).map((m) => ({
             ...m,
             value: m.hasPromo ? estimateDiscount(m.text, total).value : 0,
         }));
+
         log.info('Phương thức thanh toán:', methods.map((m) => `${m.name} | ưu đãi=${m.hasPromo} ~${fmt(m.value)}`));
+
         if (!methods.length) {
             log.warn('Không đọc được danh sách phương thức thanh toán.');
             return;
         }
 
-        // 1) MoMo có ưu đãi  2) phương thức khác có ưu đãi lớn nhất  3) (tuỳ chọn) MoMo
+        // 1) MoMo có ưu đãi  
+        // 2) phương thức khác có ưu đãi lớn nhất  
+        // 3) (tuỳ chọn) MoMo
+
+        // - Lấy danh sách các phương thức khả dụng
         const usable = methods.filter((m) => !m.disabled);
+
+        // - Lấy danh sách các phương thức bị disabled
         const disabled = methods.filter((m) => m.disabled);
-        if (disabled.length) log.info('Bỏ qua phương thức bị khoá:', disabled.map((m) => m.name));
+
+        if (disabled.length) {
+            log.info('Bỏ qua phương thức bị khoá:', disabled.map((m) => m.name));
+        }
 
         const promos = usable.filter((m) => m.hasPromo);
+
         let chosen =
+            // - MoMo có ưu đãi
             promos.find((m) => m.isPreferred) ||
+            // - Phương thức khác có ưu đãi lớn nhất
             [...promos].sort((a, b) => b.value - a.value)[0] ||
+            // - Vẫn chọn MoMo dù không có ưu đãi
             (CONFIG.fallbackToPreferredPayment ? usable.find((m) => m.isPreferred) : null);
 
+        // - Nếu không có ưu đãi nào
         if (!chosen) {
             log.info('Không có phương thức nào có ưu đãi – để bạn tự chọn.');
             report.push('Thanh toán: tự chọn');
             return;
         }
+
         if (chosen.selected) {
+            // - Giữ nguyên, không click lại
             log.info(`"${chosen.name}" đã được chọn sẵn.`);
         } else {
             const ok = chosen.radio
                 ? await clickToggle(chosen.radio, chosen.item, true)
+                // - Trường hợp không có radio → thì safeClick(chosen.item) rồi waitFor tối đa 2 giây xem thẻ đã chuyển sang isActiveLike chưa
                 : safeClick(chosen.item) && !!(await waitFor(() => isActiveLike(chosen.item), { timeout: 2000 }));
-            if (!ok) log.warn(`Có thể chưa chọn được "${chosen.name}", vui lòng kiểm tra.`);
+            if (!ok) {
+                log.warn(`Có thể chưa chọn được "${chosen.name}", vui lòng kiểm tra.`);
+            }
         }
+
         report.push(`Thanh toán: ${chosen.name}`);
     }
 
