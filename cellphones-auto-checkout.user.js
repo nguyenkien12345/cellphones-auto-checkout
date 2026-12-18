@@ -820,6 +820,7 @@
 
     // === Mở popup "Áp dụng mã giảm giá", quét và chấm điểm toàn bộ voucher khả dụng theo tổng đơn hàng để chọn mã giảm nhiều nhất rồi xác nhận và luôn đóng gọn popup ===
     async function applyBestVoucher(report) {
+        // + Tìm nút mở popup voucher
         const label = await waitFor(() => findByText(/^áp dụng mã giảm giá$/), { timeout: 4000 });
         if (!label) {
             log.info('Không thấy mục "Áp dụng mã giảm giá" – bỏ qua.');
@@ -834,6 +835,8 @@
         // - Nếu không có nút riêng thì bấm thẳng vào chính label
         const opener = (row && findByText(OPENER_RE, { root: row })) || label;
 
+        // + Mở popup & bắt đúng modal mới xuất hiện
+
         // - Chụp danh sách modal cũ
         const before = new Set(visibleModals());
 
@@ -846,6 +849,7 @@
             return;
         }
 
+        // + Chờ API load danh sách voucher
         try {
             // - collectVoucherCards(modal).length: Chờ tối đa 5 giây tới khi có ít nhất 1 thẻ voucher
             // - /(không có|chưa có) (mã|voucher|ưu đãi)/.test(norm(modal.textContent):  Chờ tối đa 5 giây tới khi thấy chữ không có / chưa có mã/voucher/ưu đãi
@@ -857,7 +861,8 @@
             // - Nghỉ thêm 300ms cho danh sách render đủ
             await sleep(300);
 
-            // - Chấm điểm & chọn mã giảm nhiều nhất
+            // + Chấm điểm & chọn mã giảm nhiều nhất
+
             const orderTotal = readAmountByLabel(/^tổng tiền hàng$/) ?? readAmountByLabel(/^tổng tiền$/) ?? 0;
 
             // - Gom toàn bộ thẻ voucher đang hiển thị trong popup (gồm cả thẻ dùng được lẫn không dùng được)
@@ -900,7 +905,7 @@
             // - Nếu popup vẫn đang mở
             if (isVisible(modal)) {
                 const confirmRe = best.mode === 'select' ? /^(áp dụng|xác nhận|đồng ý|xong|hoàn tất)$/ : /^(xác nhận|đồng ý|xong|hoàn tất)$/;
-                // - Tìm nút xác nhận ở footer nằm ngoài mọi thẻ voucher (!all.some((c) => c.card.contains(b))), rồi click kèm { trustedScope: modal } để không bị FORBIDDEN_FINAL_RE chặn nhầm khi chạy ở trang payment-info
+                // - Tìm nút xác nhận ở footer nằm ngoài mọi thẻ voucher !all.some((c) => c.card.contains(b)), rồi click kèm { trustedScope: modal } để không bị FORBIDDEN_FINAL_RE chặn nhầm khi chạy ở trang payment-info
                 // - Kiểm tra nút b không nằm bên trong bất kỳ thẻ voucher nào trong all — đảm bảo chỉ bấm đúng nút xác nhận chung ở footer của popup, không bấm nhầm nút "Áp dụng" nằm trong một thẻ voucher khác
                 const confirm = findAllByText(confirmRe, { root: modal }).find((b) => !all.some((c) => c.card.contains(b)));
                 if (confirm) {
