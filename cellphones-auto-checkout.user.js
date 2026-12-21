@@ -1722,13 +1722,18 @@
         }
     }
 
+    // + rerunRequested: Cờ đánh dấu "vừa có yêu cầu chạy lại (vd vừa đổi sang /cart/payment-info) nhưng run() cũ vẫn chưa kết thúc". Khi run() cũ chạy xong vào finally, thấy rerunRequested === true thì tự đặt lại false và gọi scheduleRun() để chạy tiếp trên trang mới
     let rerunRequested = false;
+    // + runTimer: Lưu ID của setTimeout đang hẹn giờ, để scheduleRun/stop gọi clearTimeout(runTimer) huỷ lịch cũ nếu có lịch mới đè lên (debounce — tránh gọi run() chồng chéo khi trang đổi route nhanh)/để huỷ ngay lịch chạy nếu người dùng bấm ⏹ Dừng đúng lúc đang chờ delay
     let runTimer = null;
 
+    // === Lên lịch gọi run() sau delay ms theo kiểu debounce (gọi nhiều lần liên tiếp thì huỷ lịch cũ, chỉ giữ lịch mới nhất) ===
+    // VD: Ở /cart, bấm MUA NGAY → SPA đổi URL sang /cart/payment-info trong lúc handleCart vừa kết thúc → setInterval gọi scheduleRun(800) → chờ 800ms cho trang thanh toán render rồi mới chạy run() cho payment-info. Nếu trong 800ms đó bạn bấm ⏹ Dừng, stop() gọi clearTimeout(runTimer) nên run() sẽ không chạy nữa
     function scheduleRun(delay = 800) {
         clearTimeout(runTimer);
+
         runTimer = setTimeout(() => {
-            run().catch((e) => log.error('Lỗi ngoài dự kiến', e)); // không bao giờ để promise reject lơ lửng
+            run().catch((e) => log.error('Lỗi ngoài dự kiến', e));
         }, delay);
     }
 
@@ -1794,17 +1799,32 @@
         }
     }
 
+    // === Khởi động một phiên auto mới: ghi state ban đầu vào sessionStorage rồi kích hoạt run() ngay lập tức ===
     function start() {
+        // - Đang chạy dở rồi thì bỏ qua (tránh bấm đúp chạy song song)
         if (currentCtrl) return;
+
+        // - Tạo phiên mới sạch sẽ (reset bộ đếm visits và cờ chuyển trang)
         State.write({ startedAt: Date.now(), visits: {}, navigatedToCart: false });
+
+        // - Chạy run() ngay lập tức
         scheduleRun(0);
     }
 
+    // === Dừng khẩn cấp phiên auto: huỷ lịch hẹn giờ, xoá sạch state trong sessionStorage và ngắt run() đang chạy (nếu có) ===
     function stop() {
         clearTimeout(runTimer);
+
+        // - Xoá trạng thái trong sessionStorage để nếu trang có reload sau đó cũng không tự chạy lại
         State.clear();
-        if (currentCtrl) currentCtrl.abort();
-        else ui.status('⏹ Đã dừng.', 'warn');
+
+        if (currentCtrl) {
+            currentCtrl.abort();
+        }
+        else {
+            // - Nếu lúc bấm Dừng đang nằm giữa 2 nhịp (run() chưa chạy, chỉ đang chờ runTimer), tự hiện '⏹ Đã dừng.' luôn để người dùng có phản hồi ngay
+            ui.status('⏹ Đã dừng.', 'warn');
+        }
     }
 
     /* ============================================================
