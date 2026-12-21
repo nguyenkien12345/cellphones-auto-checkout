@@ -1919,15 +1919,32 @@
      * KHỞI ĐỘNG
      * ============================================================ */
     // Nuxt/Vue chuyển trang không reload => theo dõi pathname.
+
+    // === Đoạn này là phần khởi động & bám theo quá trình chuyển trang, xử lý trọn cả 2 kiểu chuyển trang của web hiện đại (SPA không reload và full reload) ===
     let lastPath = location.pathname;
+
+    // === Khối xử lý khi chuyển trang không reload (SPA) ===
     setInterval(() => {
+        // + Cứ mỗi 0.5 giây, "người gác cổng" này làm 2 việc:
         try {
+            // + 1): Kiểm tra xem nút nổi của script có bị Vue/Nuxt render lại làm mất không → nếu mất thì tự gắn lại ngay
             ui.ensure();
+
+            // + 2): Bắt sự kiện đổi URL
+            // - Ví dụ từ /cart bấm MUA NGAY chuyển mượt sang /cart/payment-info mà trình duyệt không tải lại trang
             if (location.pathname !== lastPath) {
+                // - Cập nhật lastPath, rồi kiểm tra if (State.read()) (có đang chạy dở phiên auto không?). Nếu có:
                 lastPath = location.pathname;
+
                 if (State.read()) {
-                    if (currentCtrl) rerunRequested = true;
-                    else scheduleRun();
+                    // - run() cũ vẫn chưa kết thúc (currentCtrl còn) → bật cờ rerunRequested = true để run() cũ xong là tự nối tiếp
+                    if (currentCtrl) {
+                        rerunRequested = true;
+                    }
+                    // - run() cũ đã xong → gọi scheduleRun() (nghỉ 800ms cho trang mới render rồi chạy tiếp handlePayment)
+                    else {
+                        scheduleRun();
+                    }
                 }
             }
         } catch (e) {
@@ -1935,7 +1952,10 @@
         }
     }, 500);
 
+    // === Khối xử lý khi trang mới mở hoặc full reload ===
     ui.ensure();
-    // Trang vừa reload giữa chừng (vd: chuyển /cart -> /cart/payment-info bằng full reload).
-    if (State.read()) scheduleRun(1200);
+    // - Nếu trang vừa tải lại hoàn toàn (vd location.assign('/cart') hoặc /cart → /cart/payment-info bị reload thật), đọc sessionStorage thấy vẫn đang chạy dở → chờ 1.2 giây cho trang ổn định rồi tự động chạy tiếp phần còn lại!
+    if (State.read()) {
+        scheduleRun(1200);
+    }
 })();
