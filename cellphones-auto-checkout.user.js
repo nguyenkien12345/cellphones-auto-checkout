@@ -1689,44 +1689,81 @@
         }, delay);
     }
 
+    // === Là bộ điều phối trung tâm (state machine) của cả script: mỗi lần trang mở hoặc đổi URL, nó kiểm tra xem có đang chạy dở không, chống chạy chồng, chống vòng lặp, gọi đúng luồng xử lý của trang hiện tại, phân loại lỗi và dọn dẹp gọn gàng ===
     async function run() {
+        // === Bước 1: Chống chạy song song & khởi tạo phiên ===
+
+        // - currentCtrl đóng vai trò là ổ khoá (lock). Nếu nó khác null nghĩa là đang có một lượt run() chạy dở
+        // - Nếu có lời gọi run() chen vào lúc này (VD: SPA vừa đổi URL sang /cart/payment-info), nó không chạy chồng lên nhau mà chỉ bật cờ rerunRequested = true rồi thoát — để lát nữa lượt cũ xong sẽ tự nối tiếp
         if (currentCtrl) {
             rerunRequested = true;
             return;
         }
+        
         const state = State.read();
         if (!state) return;
 
         const route = getRoute();
+
         const report = [];
+
+        // - Tạo tín hiệu abort mới (gắn với nút ⏹ Dừng) và đổi nút UI sang trạng thái đang chạy
         currentCtrl = new AbortController();
         ui.setRunning(true);
 
+        // === Bước 2: Chống vòng lặp và rẻ nhánh theo route ===
         try {
             state.visits[route] = (state.visits[route] || 0) + 1;
+
+            // - Chống vòng lặp chuyển trang. Dừng ngay, tránh kẹt vòng lặp vô hạn cart ↔ payment-info
             if (state.visits[route] > CONFIG.maxVisitsPerRoute) {
                 throw new StopError('Phát hiện vòng lặp chuyển trang – đã dừng để an toàn.');
             }
+            
+            // - Lưu lại bộ đếm mới + làm mới dấu thời gian updatedAt
             State.write(state);
 
             switch (route) {
+                // - Đang ở trang chủ, trang sản phẩm...
                 case 'other':
-                    if (state.navigatedToCart) throw new StopError('Bị chuyển khỏi giỏ hàng (có thể cần đăng nhập).');
+                    // - Nghĩa là vừa mở /cart nhưng bị web đá ngược ra ngoài (thường do chưa đăng nhập)
+                    if (state.navigatedToCart) {
+                        throw new StopError('Bị chuyển khỏi giỏ hàng (có thể cần đăng nhập).');
+                    }
+
+                    // - Chưa từng chuyển sang /cart
                     State.write({ ...state, navigatedToCart: true });
+
                     ui.status('Đang mở giỏ hàng…');
+
+                    // + Chuyển hướng sang ${location.origin}/cart
+                    // - location.assign(url)  => Chuyển sang /cart và giữ lại trang cũ trong lịch sử Back (lỡ muốn quay lại trang sản phẩm vừa xem thì bấm Back được)
+                    // - location.href = url   => Hành vi giống hệt location.assign(url)
+                    // - location.replace(url) => Chuyển sang /cart nhưng ghi đè mất trang cũ khỏi lịch sử Back → bấm Back không quay lại trang sản phẩm trước đó được, nên không tiện bằng assign
                     location.assign(`${location.origin}/cart`);
                     return;
+
                 case 'cart':
+                    // - tick sản phẩm → áp voucher lần 1 → bấm mua ngay
                     await handleCart(report);
-                    State.write(State.read() || state); // giữ trạng thái để chạy tiếp ở payment-info
+
+                    // - Giữ nguyên và gia hạn TTL cho state để khi sang /cart/payment-info script tự chạy tiếp
+                    State.write(State.read() || state);
+
                     ui.status('Đang chuyển sang trang thanh toán…');
                     return;
+
                 case 'payment':
+                    // - Nhận tại cửa hàng → Tỉnh/Quận/Cửa hàng → áp voucher lần 2 → chọn thanh toán có ưu đãi
                     await handlePayment(report);
+
+                    // - Xoá state kết thúc phiên (không bao giờ tự chạy lại nữa)
                     State.clear();
+
                     ui.status(`✅ Xong – hãy kiểm tra lại & TỰ bấm thanh toán. ${report.join(' · ')}`, 'ok');
                     log.info('Hoàn tất:', report);
                     return;
+
                 default:
                     throw new StopError(`Không hỗ trợ trang ${location.pathname}.`);
             }
@@ -1742,11 +1779,16 @@
                 ui.status(`❌ Lỗi: ${e && e.message ? e.message : e}`, 'error');
             }
         } finally {
+            // - Mở khoá và trả lại nút UI về lại ⚡ Auto Thanh Toán
             currentCtrl = null;
             ui.setRunning(false);
+
+            // - Nếu trong lúc lượt run() này đang chạy mà SPA đã đổi sang trang mới (rerunRequested === true), và State.read() vẫn còn (chưa bị stop() hay catch xoá mất) → tự động gọi scheduleRun() để chạy tiếp lượt cho trang mới!
             if (rerunRequested) {
                 rerunRequested = false;
-                if (State.read()) scheduleRun();
+                if (State.read()) {
+                    scheduleRun();
+                }
             }
         }
     }
