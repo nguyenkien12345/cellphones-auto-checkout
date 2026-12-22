@@ -1,3 +1,22 @@
+/* 
+    === Đây là khối Metadata Block bắt buộc để Tampermonkey đọc và hiểu ===
+    - @name, @namespace, @version: Tên & định danh script
+    - @description: Chạy trên web nào (thiếu dòng này là script không bao giờ tự chạy)
+    - @run-at document-idle: Đợi trang tải xong mới chạy
+    - @noframes: Chống chạy nhầm trong iframe (tránh chạy lặp trong khung chat/quảng cáo nhúng)
+    - @grant none: Quyền truy cập (chạy nhẹ trực tiếp trên trang, không cần sandbox GM_*)
+
+    === 1 số trường hữu ích khác ===
+    - @icon https://cellphones.com.vn/favicon.ico => Gắn icon cho script hiển thị đẹp và dễ nhìn trong dashboard Tampermonkey
+    - @exclude https://cellphones.com.vn/smember* => Loại trừ những URL cụ thể không muốn script chạy (VD bỏ qua trang login hoặc trang thanh toán thành công)
+    
+    + @updateURL & @downloadURL: Cực kỳ tiện nếu bạn đẩy file lên Github — chỉ cần tăng @version (VD 2.0.0 → 2.0.1) là Tampermonkey tự động kiểm tra và cập nhật script mà khỏi copy-paste tay lại
+    - @updateURL https://raw.githubusercontent.com/<user>/<repo>/master/cellphones-auto-checkout.user.js
+    - @downloadURL https://raw.githubusercontent.com/<user>/<repo>/master/cellphones-auto-checkout.user.js
+    - @author: Ghi tên tác giả (gọn gàng khi quản lý nhiều script hoặc chia sẻ)
+    - @homepageURL: Gắn link repo GitHub để bấm mở nhanh từ danh sách script trong Tampermonkey
+*/
+
 // ==UserScript==
 // @name         CellphoneS Auto Checkout Helper (Gò Vấp)
 // @namespace    https://cellphones.com.vn/
@@ -465,12 +484,10 @@
 
         // - Tạo hàm phụ rest(a): truyền vào một thẻ a, nó lấy toàn bộ text của a rồi xoá bỏ phần chữ của nhãn (labelText) đi, chỉ giữ lại phần chữ còn lại trong thẻ a
         // - Đảm bảo chỉ đọc tiền ở phần giá trị bên cạnh, không bị dính chữ (hoặc số, nếu có) nằm trong chính nhãn
-        // Vd:
         // rest(<span>Tổng tiền hàng</span>) → "" (rỗng)
         // rest(<div class="summary-row">...) → " 15.990.000đ"
         const rest = (a) => norm(a.textContent).replace(labelText, '');
 
-        // Leo ngược từ label lên tối đa 3 cấp thẻ cha, tìm thẻ đầu tiên mà rest(a) có chứa một mốc tiền:
         // - Bậc 0 (<span>): rest ra "" → firstMoney("") là null → leo tiếp
         // - Bậc 1 (<div class="summary-row">): rest ra " 15.990.000đ" → firstMoney(" 15.990.000đ") ra 15990000 (!= null) → Chốt row = <div class="summary-row">!
         const row = closestWith(label, (a) => firstMoney(rest(a)) != null, 3);
@@ -564,7 +581,6 @@
         }
 
         try {
-            // + Tự động cuộn trang để đưa phần tử el vào tầm nhìn trước khi click
             // - block: 'center' (chiều dọc): Đưa el ra chính giữa màn hình — tránh bị thanh header dính phía trên hoặc thanh tổng tiền dính phía dưới che mất (giúp elementFromPoint ngay sau đó bắn trúng đúng el)
             // - inline: 'nearest' (chiều ngang): Nếu el đã nằm gọn trong khung ngang rồi thì đứng yên không cuộn ngang; chỉ cuộn ít nhất có thể nếu bị khuất ra mép trái/phải
             el.scrollIntoView({ block: 'center', inline: 'nearest' });
@@ -590,7 +606,6 @@
         // - button: Báo hiệu đây là nút chuột trái (0 = chuột trái, 1 = chuột giữa, 2 = chuột phải)
         const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
         try {
-            // - Gửi lần lượt pointerdown → mousedown → pointerup → mouseup → target.click() để mọi thư viện UI (Vue/Nuxt/HeadlessUI/dropdown custom chỉ nghe mousedown/pointerdown) đều nhận click bình thường
             target.dispatchEvent(new PointerEvent('pointerdown', opts));
             target.dispatchEvent(new MouseEvent('mousedown', opts));
             target.dispatchEvent(new PointerEvent('pointerup', opts));
@@ -625,7 +640,6 @@
         ].filter(Boolean);
 
         for (const c of new Set(candidates)) {
-            // - Click từng ứng viên (khi tới chính ctrl, truyền force: true để vẫn thử click kể cả khi có class giả disabled)
             safeClick(c, { force: c === ctrl });
 
             // - Chờ tối đa 1.5s xem trạng thái thật sự đã đổi chưa; đổi rồi thì trả về true ngay lập tức, chưa đổi thì thử ứng viên tiếp theo
@@ -709,12 +723,10 @@
             ...modal.querySelectorAll('[aria-label*="close" i], [aria-label*="đóng" i], [class*="close"], [class*="Close"]'),
         ].find(isVisible);
 
-        // - Quét các thẻ có aria-label chứa "close" / "đóng" (cờ i = không phân biệt hoa thường) hoặc class chứa "close" / "Close", rồi lấy nút đầu tiên đang hiển thị (.find(isVisible)). Có thì safeClick(closeBtn)
         if (closeBtn) {
             safeClick(closeBtn);
         }
         else {
-            // - Tìm trong modal phần tử có chữ chính xác là "đóng", "×" hoặc "✕". Có thì safeClick(textBtn)
             const textBtn = findByText(/^(đóng|×|✕)$/, { root: modal });
             if (textBtn) {
                 safeClick(textBtn);
@@ -744,7 +756,6 @@
     // === Quét popup modal để gom danh sách các thẻ voucher đang hiển thị, phân biệt 2 kiểu UI (tick radio/checkbox hoặc bấm nút "Áp dụng") ===
     // - Mỗi thẻ trả về { action, card, text, selected, usable, mode } để applyBestVoucher chấm điểm và chọn mã giảm nhiều nhất
     function collectVoucherCards(modal) {
-        // + Xác định kiểu tương tác (mode) & gom nút chọn (actions):
         // - Ưu tiên tìm radio/checkbox bên trong modal → nếu có thì mode = 'select'
         let mode = 'select';
         let actions = [...modal.querySelectorAll(`${RADIO_SEL}, ${CHECKBOX_SEL}`)];
@@ -787,7 +798,6 @@
                 card = card.parentElement;
             }
 
-            // - Đọc trạng thái selected và tính khả dụng usable
             const text = norm(card.innerText || card.textContent);
 
             // - mode === 'select' → kiểm tra ô tick đang được chọn
@@ -814,7 +824,6 @@
             return { action, card, text, selected, usable, mode };
         });
 
-        // - Chỉ trả về các thẻ voucher đang thực sự hiển thị trên màn hình
         return cards.filter((c) => isVisible(c.card));
     }
 
@@ -842,7 +851,6 @@
 
         if (!safeClick(opener)) return;
 
-        // - Chờ newestModal(before) xuất hiện (tối đa 5 giây)
         const modal = await waitFor(() => newestModal(before), { timeout: 5000 });
         if (!modal) {
             log.warn('Không mở được popup mã giảm giá.');
@@ -852,13 +860,13 @@
         // + Chờ API load danh sách voucher
         try {
             // - collectVoucherCards(modal).length: Chờ tối đa 5 giây tới khi có ít nhất 1 thẻ voucher
-            // - /(không có|chưa có) (mã|voucher|ưu đãi)/.test(norm(modal.textContent):  Chờ tối đa 5 giây tới khi thấy chữ không có / chưa có mã/voucher/ưu đãi
+            // - /(không có|chưa có) (mã|voucher|ưu đãi)/.test(norm(modal.textContent): Chờ tối đa 5 giây tới khi thấy chữ không có / chưa có mã/voucher/ưu đãi
             await waitFor(
                 () => collectVoucherCards(modal).length || /(không có|chưa có) (mã|voucher|ưu đãi)/.test(norm(modal.textContent)),
                 { timeout: 5000 }
             );
 
-            // - Nghỉ thêm 300ms cho danh sách render đủ
+            // - Chờ cho danh sách render đủ
             await sleep(300);
 
             // + Chấm điểm & chọn mã giảm nhiều nhất
@@ -901,15 +909,13 @@
 
             await sleep(CONFIG.stepDelayMs);
 
-            // - Chỉ bấm nút xác nhận NẰM NGOÀI các thẻ voucher (tránh bấm nhầm "Áp dụng" của voucher khác)
-            // - Nếu popup vẫn đang mở
+            // - Chỉ bấm nút xác nhận nằm ngoài các thẻ voucher (tránh bấm nhầm "Áp dụng" của voucher khác)
             if (isVisible(modal)) {
                 const confirmRe = best.mode === 'select' ? /^(áp dụng|xác nhận|đồng ý|xong|hoàn tất)$/ : /^(xác nhận|đồng ý|xong|hoàn tất)$/;
                 // - Tìm nút xác nhận ở footer nằm ngoài mọi thẻ voucher !all.some((c) => c.card.contains(b)), rồi click kèm { trustedScope: modal } để không bị FORBIDDEN_FINAL_RE chặn nhầm khi chạy ở trang payment-info
                 // - Kiểm tra nút b không nằm bên trong bất kỳ thẻ voucher nào trong all — đảm bảo chỉ bấm đúng nút xác nhận chung ở footer của popup, không bấm nhầm nút "Áp dụng" nằm trong một thẻ voucher khác
                 const confirm = findAllByText(confirmRe, { root: modal }).find((b) => !all.some((c) => c.card.contains(b)));
                 if (confirm) {
-                    // - { trustedScope: modal }: Cho phép safeClick bấm nút có chữ "Xác nhận" / "Hoàn tất" chỉ khi nó nằm trong đúng popup voucher này, tránh bị chốt chặn thanh toán cuối FORBIDDEN_FINAL_RE ở trang payment-info chặn nhầm
                     safeClick(confirm.closest('button, [role="button"]') || confirm, { trustedScope: modal });
                     await sleep(CONFIG.stepDelayMs);
                 }
@@ -1050,7 +1056,6 @@
             // - Quét danh sách checkbox của riêng các dòng sản phẩm (đã loại nút "Tất cả" và các checkbox bảo hành/hoá đơn)
             const items = productCheckboxes(fresh);
 
-            // - Đếm số sản phẩm bị disabled (skipped, do hết hàng/ngừng bán) để ghi cảnh báo vào report
             const skipped = items.filter(isDisabledEl).length;
 
             // - Chỉ tick bù khi "Tất cả" thất bại; chỉ tick checkbox của dòng sản phẩm, không bao giờ đụng checkbox dịch vụ (bảo hành mở rộng, xuất hoá đơn...)
@@ -1058,7 +1063,6 @@
             if (!selectAllOk) {
                 log.warn('"Tất cả" chưa được tick, tick từng sản phẩm.');
                 for (const cb of items) {
-                    // - Nếu sản phẩm còn khả dụng (không bị disabled) và chưa được tick thì tick chọn nó
                     if (!isDisabledEl(cb) && !isChecked(cb)) {
                         await clickToggle(cb, null, true);
                     }
@@ -1076,7 +1080,6 @@
         await step(
             'Bấm MUA NGAY',
             async () => {
-                // - Chờ tối đa 6 giây tìm nút MUA NGAY (n) với n > 0
                 const buy = await waitFor(findBuyButton, { timeout: 6000 });
                 if (!buy) {
                     throw new StopError('Nút MUA NGAY chưa khả dụng (chưa chọn được sản phẩm nào?).');
@@ -1774,7 +1777,6 @@
     function start() {
         // - Đang chạy dở rồi thì bỏ qua (tránh bấm đúp chạy song song)
         if (currentCtrl) return;
-
 
         State.write({
             startedAt: Date.now(),
