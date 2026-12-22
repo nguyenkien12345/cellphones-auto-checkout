@@ -314,12 +314,10 @@
     };
 
     // === Lấy chuỗi class của phần tử một cách an toàn (luôn trả về string, tránh lỗi với phần tử null hoặc SVG) ===
-    // VD: <div class="btn active"> -> "btn active"; phần tử không có class hoặc null -> ""
     // - Dùng el.getAttribute('class') thay vì el.className vì với thẻ <svg>, el.className là object (SVGAnimatedString) chứ không phải chuỗi, dễ gây lỗi khi test regex
     const classOf = (el) => (el && el.getAttribute && el.getAttribute('class')) || '';
 
     // === Kiểm tra phần tử có đang bị vô hiệu hoá (disabled) không qua thuộc tính HTML, ARIA hoặc tên class ===
-    // - el.getAttribute('aria-disabled') === 'true': bắt các nút/item custom (<div>, <a>) khai báo khoá bằng chuẩn ARIA
     // - /(^|[\s_-])(is-)?disabled($|[\s_-])/ → bắt các class dạng disabled, is-disabled, btn-disabled, item_disabled (không phân biệt hoa thường), đồng thời tránh khớp nhầm từ ghép khác (như undisabled)
     const isDisabledEl = (el) =>
         !!el &&
@@ -331,7 +329,6 @@
     const isActiveLike = (el) => {
         // - Leo lên tối đa 3 cấp: Kiểm tra chính el (i = 0), cha (i = 1), và ông (i = 2) — vì nhiều giao diện gắn class active/selected ở thẻ bọc ngoài chứ không gắn trực tiếp lên thẻ chữ/nút bên trong
         for (let n = el, i = 0; n && i < 3; n = n.parentElement, i++) {
-            // - Có bất kỳ thuộc tính aria-selected="true", aria-pressed="true" hoặc aria-checked="true" nào không
             if (['aria-selected', 'aria-pressed', 'aria-checked'].some((a) => n.getAttribute?.(a) === 'true')) return true;
             // - Có khớp các class kiểu active, is-active, tab-selected, item_checked (không phân biệt hoa thường, tránh khớp nhầm từ ghép như inactive) không
             if (/(^|[\s_-])(is-)?(active|selected|checked)($|[\s_-])/i.test(classOf(n))) return true;
@@ -384,9 +381,8 @@
             const raw = el.textContent || '';
 
             // - Nếu text gốc dài quá 600 ký tự (như <div> bọc cả trang) thì bỏ qua luôn, đỡ tốn công chạy normalize/replace. Nhân 3 để trừ hao trường hợp text thật ngắn nhưng có nhiều khoảng trắng/xuống dòng thụt lề HTML
-            // - Vì raw là text chưa dọn khoảng trắng/xuống dòng từ HTML
+            // - Vì raw là text chưa dọn khoảng trắng/xuống dòng từ HTML. Nếu so ngay raw.length > 200 thì đoạn text hợp lệ đó sẽ bị loại oan trước khi kịp gọi norm()
             // - VD: một đoạn text sạch chỉ dài 180 ký tự (hợp lệ vì <= 200), nhưng vì HTML thụt lề nhiều tab, dấu cách, \n nên raw.length lên tới 300 ký tự
-            // - Nếu so ngay raw.length > 200 thì đoạn text hợp lệ đó sẽ bị loại oan trước khi kịp gọi norm()
             if (raw.length > maxLen * 3) continue;
 
             const t = norm(raw);
@@ -438,11 +434,7 @@
     //      </div>
     //  </div>
 
-    // VD: closestWith(
-    //    spanEl, // el: điểm bắt đầu (<span>)
-    //    (a) => a.querySelector('input[type="checkbox"]'), // pred: câu hỏi "có chứa checkbox không?"
-    //    4 // maxDepth: leo tối đa 4 bậc
-    // )
+    // VD: closestWith(spanEl, (a) => a.querySelector('input[type="checkbox"]'), 4)
 
     // Vòng i	Thẻ n đang đứng	            Gọi pred(n) (có checkbox bên trong không?)	    Hành động
     // i = 0	<span>Tất cả (2)</span>	    null (Không)	                                Leo lên cha: n = n.parentElement
@@ -451,7 +443,6 @@
     // => Tóm lại 1 câu: closestWith(el, pred, maxDepth) = "Từ el, leo ngược lên tối đa maxDepth thẻ cha, trả về thẻ cha gần nhất thoả điều kiện pred."
     function closestWith(el, pred, maxDepth = 5) {
         let n = el;
-        // - i = 0 kiểm tra chính el trước, sau đó mỗi vòng n = n.parentElement leo lên 1 cấp (tối đa maxDepth cấp để không leo tuốt lên <body>)
         // - Dấu phẩy , ở phần 3 không phải thêm phần thứ 4, mà là toán tử dấu phẩy (comma operator) — cho phép viết nhiều lệnh cập nhật chạy cùng lúc sau mỗi vòng lặp (i++ xong rồi n = n.parentElement)
         // - Viết gộp vào phần 3 giúp đỡ phải viết n = n.parentElement ở cuối thân vòng lặp, và kể cả khi có continue thì n vẫn tự nhảy lên thẻ cha
         // - Nó tương đương hoàn toàn với cách viết quen thuộc: for (let i = 0; n && i <= maxDepth; i++)
@@ -484,12 +475,10 @@
 
         // - Tạo hàm phụ rest(a): truyền vào một thẻ a, nó lấy toàn bộ text của a rồi xoá bỏ phần chữ của nhãn (labelText) đi, chỉ giữ lại phần chữ còn lại trong thẻ a
         // - Đảm bảo chỉ đọc tiền ở phần giá trị bên cạnh, không bị dính chữ (hoặc số, nếu có) nằm trong chính nhãn
-        // rest(<span>Tổng tiền hàng</span>) → "" (rỗng)
-        // rest(<div class="summary-row">...) → " 15.990.000đ"
         const rest = (a) => norm(a.textContent).replace(labelText, '');
 
-        // - Bậc 0 (<span>): rest ra "" → firstMoney("") là null → leo tiếp
-        // - Bậc 1 (<div class="summary-row">): rest ra " 15.990.000đ" → firstMoney(" 15.990.000đ") ra 15990000 (!= null) → Chốt row = <div class="summary-row">!
+        // - Bậc 0 (<span>):                        rest(<span>Tổng tiền hàng</span>)  → "" (rỗng)      → firstMoney("") là null                           → leo tiếp
+        // - Bậc 1 (<div class="summary-row">):     rest(<div class="summary-row">...) → " 15.990.000đ" → firstMoney(" 15.990.000đ") ra 15990000 (!= null) → Chốt row = <div class="summary-row">!
         const row = closestWith(label, (a) => firstMoney(rest(a)) != null, 3);
         return row ? firstMoney(rest(row)) : null;
     }
@@ -806,7 +795,6 @@
                 mode === 'select' ? isChecked(action) : VOUCHER_APPLIED_TEXT.test(norm(action.textContent)) || isActiveLike(card);
 
             const usable =
-                // - Cả action lẫn card đều không bị disabled
                 !isDisabledEl(action) &&
                 !isDisabledEl(card) &&
                 // - text.length >= 10 → loại nút lẻ không kèm mô tả voucher
@@ -816,9 +804,8 @@
                 // VD: Nhiều web không gắn disabled lên nút của voucher chưa đủ điều kiện (chỉ làm mờ bằng CSS hoặc bấm vào mới hiện toast báo lỗi "Mua thêm 500k để dùng mã giảm 300k")
                 // Không có check này thì script sẽ tưởng mã "Giảm 300k (mua thêm 500k)" là mã ngon nhất rồi bấm vào đó, bỏ lỡ mã giảm 100k thật sự dùng được!
                 !VOUCHER_INELIGIBLE.test(text) &&
-                // - Loại ô nhập mã thủ công (vì ô nhập mã cũng hay có nút "Áp dụng" đi kèm!)
                 // VD: Đầu popup mã giảm giá lúc nào cũng có khung: [ Nhập mã giảm giá... ] [ Áp dụng ] (và đôi khi dòng placeholder hoặc chú thích kế bên có nhắc tới số tiền, VD "Nhập mã giảm đến 500k")
-                // Nên nếu không loại thẻ chứa ô <input> thì script có thể tưởng khung nhập mã thủ công là một voucher rồi bấm nút "Áp dụng" khi ô đang trống
+                // Nên nếu không loại thẻ chứa ô <input> thì script có thể tưởng khung nhập mã thủ công là một voucher rồi bấm nút "Áp dụng" khi ô đang trống. Loại ô nhập mã thủ công
                 !card.querySelector('input[type="text"], input:not([type])');
 
             return { action, card, text, selected, usable, mode };
@@ -841,7 +828,6 @@
         // - Leo lên tối đa 4 cấp tìm nút cùng hàng khớp Chọn / Thay đổi / Đổi mã / Đổi
         const row = closestWith(label, (a) => findByText(OPENER_RE, { root: a }), 4);
 
-        // - Nếu không có nút riêng thì bấm thẳng vào chính label
         const opener = (row && findByText(OPENER_RE, { root: row })) || label;
 
         // + Mở popup & bắt đúng modal mới xuất hiện
@@ -857,7 +843,6 @@
             return;
         }
 
-        // + Chờ API load danh sách voucher
         try {
             // - collectVoucherCards(modal).length: Chờ tối đa 5 giây tới khi có ít nhất 1 thẻ voucher
             // - /(không có|chưa có) (mã|voucher|ưu đãi)/.test(norm(modal.textContent): Chờ tối đa 5 giây tới khi thấy chữ không có / chưa có mã/voucher/ưu đãi
@@ -1191,7 +1176,6 @@
     // - label: Nhãn tên trường (vd "Tỉnh/Thành phố *")
     // - trigger: Phần tử trực tiếp để bấm mở danh sách dropdown (hoặc thẻ <select> / <input>)
     function readFieldValue({ field, label, trigger }) {
-        // - Thẻ <select> chuẩn HTML
         if (trigger.tagName === 'SELECT') {
             return trigger.selectedOptions[0]?.textContent || '';
         }
@@ -1202,8 +1186,7 @@
             return input.value;
         }
 
-        // - Dropdown custom (chỉ dùng <div>/<span>, không có <select>/<input>)
-        // - Lấy toàn bộ chữ của khung field rồi xoá bỏ phần chữ của label đi, phần còn lại chính là giá trị đang chọn
+        // - Dropdown custom (chỉ dùng <div>/<span>, không có <select>/<input>). Lấy toàn bộ chữ của khung field rồi xoá bỏ phần chữ của label đi, phần còn lại chính là giá trị đang chọn
         // VD: field có text "tỉnh/thành phố * hồ chí minh" → bỏ "tỉnh/thành phố *" → còn " hồ chí minh"
         return norm(field.textContent).replace(norm(label.textContent), '');
     }
@@ -1616,7 +1599,6 @@
         read() {
             try {
                 const s = JSON.parse(sessionStorage.getItem(STATE_KEY) || 'null');
-                // - Quá hạn 3 phút: Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs
                 if (!s || typeof s !== 'object' || Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs) {
                     if (s) {
                         this.clear();
@@ -1636,7 +1618,6 @@
         },
         write(s) {
             // - s là viết tắt của state - chính là object lưu trạng thái phiên chạy auto hiện tại (cũng là object được lưu vào sessionStorage)
-            // - Nó có dạng:
             // {
             //   startedAt: 1700000000000,   // thời điểm bấm nút bắt đầu
             //   updatedAt: 1700000005000,   // thời điểm cập nhật gần nhất (tự gắn khi gọi write)
@@ -1661,10 +1642,7 @@
         const p = path.replace(/\/+$/, '') || '/';
 
         if (p === '/cart') return 'cart';
-
         if (p === '/cart/payment-info') return 'payment';
-
-        // - Các trang con khác trong luồng checkout như trang thanh toán cổng/đặt hàng thành công → dừng ngay bằng StopError, không tự động điều hướng về /cart làm hỏng đơn
         if (p.startsWith('/cart/')) return 'cart-other';
 
         return 'other';
