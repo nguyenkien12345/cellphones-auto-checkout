@@ -1,7 +1,18 @@
+// ==UserScript==
+// @name         CellphoneS Auto Checkout Helper (Gò Vấp)
+// @namespace    https://cellphones.com.vn/
+// @version      2.0.0
+// @description  Tự tick sản phẩm trong giỏ, áp mã giảm tốt nhất, chọn Nhận tại cửa hàng (Gò Vấp) và phương thức thanh toán có ưu đãi. KHÔNG BAO GIỜ tự bấm nút thanh toán cuối cùng.
+// @match        https://cellphones.com.vn/*
+// @run-at       document-idle
+// @noframes
+// @grant        none
+// ==/UserScript==
+
 /* 
     === Đây là khối Metadata Block bắt buộc để Tampermonkey đọc và hiểu ===
     - @name, @namespace, @version: Tên & định danh script
-    - @description: Chạy trên web nào (thiếu dòng này là script không bao giờ tự chạy)
+    - @match: Chạy trên web nào (thiếu dòng này là script không bao giờ tự chạy)
     - @run-at document-idle: Đợi trang tải xong mới chạy
     - @noframes: Chống chạy nhầm trong iframe (tránh chạy lặp trong khung chat/quảng cáo nhúng)
     - @grant none: Quyền truy cập (chạy nhẹ trực tiếp trên trang, không cần sandbox GM_*)
@@ -16,17 +27,6 @@
     - @author: Ghi tên tác giả (gọn gàng khi quản lý nhiều script hoặc chia sẻ)
     - @homepageURL: Gắn link repo GitHub để bấm mở nhanh từ danh sách script trong Tampermonkey
 */
-
-// ==UserScript==
-// @name         CellphoneS Auto Checkout Helper (Gò Vấp)
-// @namespace    https://cellphones.com.vn/
-// @version      2.0.0
-// @description  Tự tick sản phẩm trong giỏ, áp mã giảm tốt nhất, chọn Nhận tại cửa hàng (Gò Vấp) và phương thức thanh toán có ưu đãi. KHÔNG BAO GIỜ tự bấm nút thanh toán cuối cùng.
-// @match        https://cellphones.com.vn/*
-// @run-at       document-idle
-// @noframes
-// @grant        none
-// ==/UserScript==
 
 (function () {
     'use strict';
@@ -745,9 +745,13 @@
     // === Quét popup modal để gom danh sách các thẻ voucher đang hiển thị, phân biệt 2 kiểu UI (tick radio/checkbox hoặc bấm nút "Áp dụng") ===
     // - Mỗi thẻ trả về { action, card, text, selected, usable, mode } để applyBestVoucher chấm điểm và chọn mã giảm nhiều nhất
     function collectVoucherCards(modal) {
-        // - Ưu tiên tìm radio/checkbox bên trong modal → nếu có thì mode = 'select'
+        // - Ưu tiên tìm radio/checkbox chuẩn; nếu không có thì tìm radio/checkbox custom vẽ bằng div (vd .mvc__radio của CellphoneS); cuối cùng mới tìm theo nút chữ
         let mode = 'select';
         let actions = [...modal.querySelectorAll(`${RADIO_SEL}, ${CHECKBOX_SEL}`)];
+        if (!actions.length) {
+            actions = [...modal.querySelectorAll('.mvc__radio, .mvc__checkbox, [class*="__radio"], [class*="__checkbox"]')].filter(isVisible);
+            if (actions.length) mode = 'custom-select';
+        }
         if (!actions.length) {
             // - Nếu không có radio/checkbox → chuyển sang mode = 'button', tìm các nút đang hiện có chữ khớp VOUCHER_ACTION_TEXT (áp dụng, chọn, dùng ngay, bỏ chọn, đã áp dụng...)
             mode = 'button';
@@ -789,10 +793,15 @@
 
             const text = norm(card.innerText || card.textContent);
 
-            // - mode === 'select' → kiểm tra ô tick đang được chọn
+            // - mode === 'select' → kiểm tra ô tick chuẩn đang được chọn
+            // - mode === 'custom-select' → kiểm tra class active/selected/checked trên nút tròn custom (vd mvc__radio--checked / mvc--selected)
             // - mode === 'button' → kiểm tra chữ nút đang là "bỏ chọn" / "đã áp dụng" / "đã chọn" hoặc thẻ card đang có class/ARIA active
             const selected =
-                mode === 'select' ? isChecked(action) : VOUCHER_APPLIED_TEXT.test(norm(action.textContent)) || isActiveLike(card);
+                mode === 'select'
+                    ? isChecked(action)
+                    : mode === 'custom-select'
+                        ? isActiveLike(action) || isActiveLike(card)
+                        : VOUCHER_APPLIED_TEXT.test(norm(action.textContent)) || isActiveLike(card);
 
             const usable =
                 !isDisabledEl(action) &&
@@ -820,6 +829,7 @@
         const label = await waitFor(() => findByText(/^áp dụng mã giảm giá$/), { timeout: 4000 });
         if (!label) {
             log.info('Không thấy mục "Áp dụng mã giảm giá" – bỏ qua.');
+            report.push('Voucher: không có mục mã');
             return;
         }
 
@@ -840,6 +850,7 @@
         const modal = await waitFor(() => newestModal(before), { timeout: 5000 });
         if (!modal) {
             log.warn('Không mở được popup mã giảm giá.');
+            report.push('Voucher: không mở được popup');
             return;
         }
 
@@ -886,8 +897,16 @@
                 // - Giữ nguyên (không click lại kẻo thành bỏ chọn)
                 log.info('Voucher tốt nhất đã được áp dụng sẵn.');
             } else if (best.mode === 'select') {
-                // - Chưa chọn → dùng clickToggle (kiểu radio/checkbox) hoặc safeClick (kiểu nút bấm)
+                // - Chưa chọn → dùng clickToggle (kiểu radio/checkbox chuẩn)
                 await clickToggle(best.action, best.card, true);
+            } else if (best.mode === 'custom-select') {
+                // - Radio/checkbox custom vẽ bằng div (vd .mvc__radio): bấm vòng tròn, nếu chưa active thì bấm cả thẻ voucher
+                safeClick(best.action);
+                const selectedOk = await waitFor(() => isActiveLike(best.action) || isActiveLike(best.card), { timeout: 1500 });
+                if (!selectedOk) {
+                    safeClick(best.card);
+                    await waitFor(() => isActiveLike(best.action) || isActiveLike(best.card), { timeout: 1500 });
+                }
             } else {
                 safeClick(best.action);
             }
@@ -896,7 +915,8 @@
 
             // - Chỉ bấm nút xác nhận nằm ngoài các thẻ voucher (tránh bấm nhầm "Áp dụng" của voucher khác)
             if (isVisible(modal)) {
-                const confirmRe = best.mode === 'select' ? /^(áp dụng|xác nhận|đồng ý|xong|hoàn tất)$/ : /^(xác nhận|đồng ý|xong|hoàn tất)$/;
+                const confirmRe =
+                    best.mode === 'button' ? /^(xác nhận|đồng ý|xong|hoàn tất)$/ : /^(áp dụng|xác nhận|đồng ý|xong|hoàn tất)$/;
                 // - Tìm nút xác nhận ở footer nằm ngoài mọi thẻ voucher !all.some((c) => c.card.contains(b)), rồi click kèm { trustedScope: modal } để không bị FORBIDDEN_FINAL_RE chặn nhầm khi chạy ở trang payment-info
                 // - Kiểm tra nút b không nằm bên trong bất kỳ thẻ voucher nào trong all — đảm bảo chỉ bấm đúng nút xác nhận chung ở footer của popup, không bấm nhầm nút "Áp dụng" nằm trong một thẻ voucher khác
                 const confirm = findAllByText(confirmRe, { root: modal }).find((b) => !all.some((c) => c.card.contains(b)));
