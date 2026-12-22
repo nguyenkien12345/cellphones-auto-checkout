@@ -1113,7 +1113,6 @@
     function locateField(labelText) {
         // - Tìm thẻ nhãn khớp đúng labelText, cho phép có thêm dấu * bắt buộc ở cuối (VD "Quận/Huyện" hay "Quận/Huyện *" đều khớp)
         // - Trong RegExp, mấy ký tự như ., *, +, ?, (, ), [, ] là lệnh đặc biệt, không phải chữ bình thường. escapeRe làm nhiệm vụ bằng cách thêm dấu \ đằng trước để RegExp coi chúng là chữ thường
-
         // VD: Nếu không dùng escapeRe thì: new RegExp("^TP (HCM)$").test("TP (HCM)")  // -> false
         // - Vì RegExp hiểu (...) là cú pháp gom nhóm, nên nó đi tìm "TP HCM" chứ không tìm dấu ngoặc đơn! Nếu chuỗi lỡ có mỗi 1 dấu ( lẻ như "TP (HCM" thì còn crash luôn SyntaxError
         const label = findByText(new RegExp(`^${escapeRe(labelText)}\\s*\\*?$`), { maxLen: 40 });
@@ -1156,7 +1155,6 @@
     // Bước 2: So thứ tự ưu tiên: không có <select> và combobox → tới ưu tiên #3 (input đang hiện) → chốt lấy <input> (thay vì <div> ở ưu tiên #4)
     // Output: <input type="text" value="Quận Gò Vấp" />
     function pickTrigger(field, label) {
-        // + Quét mọi thẻ khớp TRIGGER_SEL trong field, rồi loại bỏ:
         // - c !== label: không lấy chính thẻ label
         // - !c.contains(label): không lấy thẻ cha bọc luôn cả label
         // - !label.contains(c): không lấy thẻ con nằm bên trong label
@@ -1215,9 +1213,6 @@
     //  </div>
     // => Kết quả: [<li class="option-item">59 Quang Trung</li>, <li class="option-item">157 Nguyễn Oanh</li>]
     function visibleOptions() {
-        // + Quét mọi thẻ khớp OPTION_SEL ([role="option"], li, [class*="option"], [class*="item"]) và chỉ giữ lại thẻ:
-        // - Không nằm trong UI của script và đang hiển thị
-        // - Có chữ không rỗng và độ dài <= 150 ký tự (tránh quét trúng khung nội dung lớn)
         const cands = [...document.querySelectorAll(OPTION_SEL)].filter((el) => {
             if (ui.contains(el) || !isVisible(el)) return false;
 
@@ -1228,7 +1223,7 @@
         const set = new Set(cands);
 
         // + Với mỗi el, kiểm tra xem bên trong el có thẻ con cháu d nào cũng nằm trong set không:
-        // - Nếu có → el chỉ là thẻ bọc danh sách bên ngoài (vd <div class="select-options"> khi quận chỉ có 1–2 cửa hàng nên tổng text vẫn <= 150 ký tự) → Loại
+        // - Nếu có → el chỉ là thẻ bọc danh sách bên ngoài (VD <div class="select-options"> khi quận chỉ có 1–2 cửa hàng nên tổng text vẫn <= 150 ký tự) → Loại
         // - Nếu không → el là mục lựa chọn sâu nhất → Giữ
         return cands.filter((el) => ![...el.querySelectorAll(OPTION_SEL)].some((d) => set.has(d)));
     }
@@ -1249,7 +1244,6 @@
     }
 
     function selectNative(select, targets, allowAny) {
-        // - Lấy danh sách các <option> hợp lệ: bỏ qua option placeholder rỗng (VD <option value="">-- Chọn cửa hàng --</option>) và các option đang bị disabled
         const opts = [...select.options].filter((o) => o.value && !o.disabled);
 
         // - Tìm option khớp theo đúng thứ tự ưu tiên trong targets
@@ -1306,7 +1300,6 @@
         // - Chụp danh sách option cũ
         const before = new Set(visibleOptions());
 
-        // - click found.trigger → chờ xuất hiện option mới
         safeClick(found.trigger);
 
         // - Không mở được thì bấm Esc cho gọn và trả null
@@ -1339,7 +1332,6 @@
 
         const chosen = norm(pick.el.textContent);
 
-        // - Click pick.el, rồi waitFor tối đa 3 giây kiểm tra lại readFieldValue xem ô đã thực sự hiển thị đúng giá trị vừa chọn chưa
         safeClick(pick.el);
         const ok = await waitFor(
             () => {
@@ -1352,7 +1344,6 @@
         );
         if (!ok) log.warn(`Đã click "${chosen}" cho "${labelText}" nhưng chưa xác nhận được giá trị.`);
 
-        // - Nghỉ stepDelayMs (500ms) để dropdown phụ thuộc tiếp theo (vd Quận/Cửa hàng) kịp cập nhật rồi trả về chosen
         await sleep(CONFIG.stepDelayMs);
 
         return chosen;
@@ -1362,21 +1353,6 @@
      * TRANG PAYMENT-INFO
      * ============================================================ */
     // === Chuyển hình thức nhận hàng sang tab "Nhận tại cửa hàng" (nếu đang chọn sẵn thì bỏ qua), rồi chờ form chọn Tỉnh/Quận hiện ra ===
-    // VD
-    //  <div class="delivery-tabs">
-    //      <button class="tab">
-    //          <span>Nhận tại cửa hàng</span>
-    //      </button>
-    //      <button class="tab is-active">
-    //          <span>Giao hàng tận nơi</span>
-    //      </button>
-    //  </div>
-
-    // - B1: tab = <span>Nhận tại cửa hàng</span>
-    // - B2: clickable = <button class="tab">...</button> (leo lên thẻ nút bọc ngoài <span>)
-    // - B3: Kiểm tra đã chọn sẵn chưa: isActiveLike(clickable) là false và chưa có ô "Cửa hàng" → chưa chọn
-    // - B4: Gọi safeClick(clickable) → click chuyển sang "Nhận tại cửa hàng"
-    // - B5: Chờ waitFor thấy ô "Tỉnh/Thành phố" hiện ra (hoặc nút có class is-active) → nghỉ 500ms → xong!
     async function selectPickup() {
         const tab = await waitFor(() => findByText(/^nhận tại cửa hàng$/), { timeout: 5000 });
         if (!tab) {
@@ -1516,7 +1492,7 @@
             return;
         }
 
-        // - Nếu có nút "Xem thêm" bên trong section → click để bung đủ các ví/ngân hàng bị ẩn rồi nghỉ 600ms
+        // - Nếu có nút "Xem thêm" bên trong section → click để bung đủ các ví/ngân hàng bị ẩn
         const more = findByText(/^xem thêm$/, { root: section });
         if (more) {
             safeClick(more);
@@ -1585,9 +1561,8 @@
         report.push(`Thanh toán: ${chosen.name}`);
     }
 
-    // === Điều phối toàn bộ quy trình tự động trên trang `/cart/payment-info` theo đúng thứ tự: Chờ trang tải -> Nhận tại cửa hàng -> Tỉnh -> Quận -> Cửa hàng ưu tiên -> Áp mã lần 2 -> Chọn thanh toán có ưu đãi (Không bấm đặt hàng) ===
+    // === Điều phối toàn bộ quy trình tự động trên trang /cart/payment-info theo đúng thứ tự: Chờ trang tải -> Nhận tại cửa hàng -> Chọn Tỉnh -> Chọn Quận -> Chọn cửa hàng ưu tiên -> Áp mã lần 2 -> Chọn thanh toán có ưu đãi (Không bấm đặt hàng) ===
     async function handlePayment(report) {
-        // - Chờ thấy mục "Chọn hình thức nhận hàng" hoặc "Chọn phương thức thanh toán"
         await step(
             'Chờ trang thanh toán tải',
             async () => {
@@ -1640,7 +1615,6 @@
                 const s = JSON.parse(sessionStorage.getItem(STATE_KEY) || 'null');
                 // - Quá hạn 3 phút: Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs
                 if (!s || typeof s !== 'object' || Date.now() - (s.updatedAt || 0) > CONFIG.stateTtlMs) {
-                    // - Nếu có dữ liệu rác/hết hạn
                     if (s) {
                         this.clear();
                     }
@@ -1648,14 +1622,13 @@
                 }
 
                 // - visits là bộ đếm số lần script đã ghé từng trang (route) trong cùng 1 phiên chạy — mục đích duy nhất là chống vòng lặp chuyển trang vô hạn
-                // - Chạy ở /cart → visits = { cart: 1 }
-                // - Chuyển sang /cart/payment-info → visits = { cart: 1, payment: 1 }
+                // - Chạy ở /cart → visits = { cart: 1 }. Chuyển sang /cart/payment-info → visits = { cart: 1, payment: 1 }
                 // - Nếu trang web có lỗi (vd hết hàng hoặc session lỗi) rồi tự đá ngược về /cart liên tục → visits.cart tăng lên 2, rồi 3 (vượt CONFIG.maxVisitsPerRoute = 2) → script lập tức ném StopError dừng lại thay vì bấm MUA NGAY lặp đi lặp lại mãi
                 s.visits = s.visits || {};
                 return s;
             } catch (_) {
                 this.clear();
-                return null; // JSON hỏng / storage bị chặn
+                return null;
             }
         },
         write(s) {
@@ -1668,7 +1641,6 @@
             //   navigatedToCart: false      // đã tự chuyển về /cart hay chưa
             // }
             try {
-                // - Tự động gắn thêm updatedAt: Date.now() (dấu thời gian cập nhật gần nhất) rồi lưu dạng chuỗi JSON vào key cps_auto_checkout_v2
                 sessionStorage.setItem(STATE_KEY, JSON.stringify({ ...s, updatedAt: Date.now() }));
             } catch (e) {
                 log.warn('Không ghi được sessionStorage', e);
@@ -1722,13 +1694,12 @@
         }
     }
 
-    // + rerunRequested: Cờ đánh dấu "vừa có yêu cầu chạy lại (vd vừa đổi sang /cart/payment-info) nhưng run() cũ vẫn chưa kết thúc". Khi run() cũ chạy xong vào finally, thấy rerunRequested === true thì tự đặt lại false và gọi scheduleRun() để chạy tiếp trên trang mới
+    // + rerunRequested: Cờ đánh dấu "vừa có yêu cầu chạy lại (VD vừa đổi sang /cart/payment-info) nhưng run() cũ vẫn chưa kết thúc". Khi run() cũ chạy xong vào finally, thấy rerunRequested === true thì tự đặt lại false và gọi scheduleRun() để chạy tiếp trên trang mới
     let rerunRequested = false;
-    // + runTimer: Lưu ID của setTimeout đang hẹn giờ, để scheduleRun/stop gọi clearTimeout(runTimer) huỷ lịch cũ nếu có lịch mới đè lên (debounce — tránh gọi run() chồng chéo khi trang đổi route nhanh)/để huỷ ngay lịch chạy nếu người dùng bấm ⏹ Dừng đúng lúc đang chờ delay
     let runTimer = null;
 
     // === Lên lịch gọi run() sau delay ms theo kiểu debounce (gọi nhiều lần liên tiếp thì huỷ lịch cũ, chỉ giữ lịch mới nhất) ===
-    // VD: Ở /cart, bấm MUA NGAY → SPA đổi URL sang /cart/payment-info trong lúc handleCart vừa kết thúc → setInterval gọi scheduleRun(800) → chờ 800ms cho trang thanh toán render rồi mới chạy run() cho payment-info. Nếu trong 800ms đó bạn bấm ⏹ Dừng, stop() gọi clearTimeout(runTimer) nên run() sẽ không chạy nữa
+    // VD: Ở /cart, bấm mua ngay → SPA đổi URL sang /cart/payment-info trong lúc handleCart vừa kết thúc → setInterval gọi scheduleRun(800) → chờ 800ms cho trang thanh toán render rồi mới chạy run() cho payment-info. Nếu trong 800ms đó bạn bấm ⏹ Dừng, stop() gọi clearTimeout(runTimer) nên run() sẽ không chạy nữa
     function scheduleRun(delay = 800) {
         clearTimeout(runTimer);
 
@@ -1804,10 +1775,13 @@
         // - Đang chạy dở rồi thì bỏ qua (tránh bấm đúp chạy song song)
         if (currentCtrl) return;
 
-        // - Tạo phiên mới sạch sẽ (reset bộ đếm visits và cờ chuyển trang)
-        State.write({ startedAt: Date.now(), visits: {}, navigatedToCart: false });
 
-        // - Chạy run() ngay lập tức
+        State.write({
+            startedAt: Date.now(),
+            visits: {},
+            navigatedToCart: false
+        });
+
         scheduleRun(0);
     }
 
@@ -1815,14 +1789,12 @@
     function stop() {
         clearTimeout(runTimer);
 
-        // - Xoá trạng thái trong sessionStorage để nếu trang có reload sau đó cũng không tự chạy lại
         State.clear();
 
         if (currentCtrl) {
             currentCtrl.abort();
         }
         else {
-            // - Nếu lúc bấm Dừng đang nằm giữa 2 nhịp (run() chưa chạy, chỉ đang chờ runTimer), tự hiện '⏹ Đã dừng.' luôn để người dùng có phản hồi ngay
             ui.status('⏹ Đã dừng.', 'warn');
         }
     }
@@ -1925,23 +1897,21 @@
 
     // === Khối xử lý khi chuyển trang không reload (SPA) ===
     setInterval(() => {
-        // + Cứ mỗi 0.5 giây, "người gác cổng" này làm 2 việc:
         try {
             // + 1): Kiểm tra xem nút nổi của script có bị Vue/Nuxt render lại làm mất không → nếu mất thì tự gắn lại ngay
             ui.ensure();
 
             // + 2): Bắt sự kiện đổi URL
-            // - Ví dụ từ /cart bấm MUA NGAY chuyển mượt sang /cart/payment-info mà trình duyệt không tải lại trang
+            // - Ví dụ từ /cart bấm mua ngay chuyển mượt sang /cart/payment-info mà trình duyệt không tải lại trang
             if (location.pathname !== lastPath) {
-                // - Cập nhật lastPath, rồi kiểm tra if (State.read()) (có đang chạy dở phiên auto không?). Nếu có:
                 lastPath = location.pathname;
 
                 if (State.read()) {
-                    // - run() cũ vẫn chưa kết thúc (currentCtrl còn) → bật cờ rerunRequested = true để run() cũ xong là tự nối tiếp
+                    // - run() cũ vẫn chưa kết thúc
                     if (currentCtrl) {
                         rerunRequested = true;
                     }
-                    // - run() cũ đã xong → gọi scheduleRun() (nghỉ 800ms cho trang mới render rồi chạy tiếp handlePayment)
+                    // - run() cũ đã xong
                     else {
                         scheduleRun();
                     }
@@ -1952,9 +1922,9 @@
         }
     }, 500);
 
-    // === Khối xử lý khi trang mới mở hoặc full reload ===
+    // === Khối xử lý khi trang mới mở hoặc Full Reload ===
     ui.ensure();
-    // - Nếu trang vừa tải lại hoàn toàn (vd location.assign('/cart') hoặc /cart → /cart/payment-info bị reload thật), đọc sessionStorage thấy vẫn đang chạy dở → chờ 1.2 giây cho trang ổn định rồi tự động chạy tiếp phần còn lại!
+    // - Nếu trang vừa tải lại hoàn toàn (VD location.assign('/cart') hoặc /cart → /cart/payment-info bị reload thật), đọc sessionStorage thấy vẫn đang chạy dở → chờ 1.2 giây cho trang ổn định rồi tự động chạy tiếp phần còn lại!
     if (State.read()) {
         scheduleRun(1200);
     }
