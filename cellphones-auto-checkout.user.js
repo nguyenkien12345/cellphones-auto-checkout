@@ -659,12 +659,28 @@
     // === Lấy danh sách các popup/modal thật đang hiển thị trên trang (bỏ qua UI của script, tooltip nhỏ hoặc khung rỗng không có nút bấm) ===
     // VD: popup chọn mã giảm giá đang mở -> nằm trong kết quả; toast thông báo nhỏ hoặc nút nổi của script -> bị loại
     function visibleModals() {
+        const uiRoot = document.getElementById('cps-auto-root');
         return [...document.querySelectorAll(MODAL_SEL)].filter(
+            // - m !== document.body: Loại thẳng thẻ <body> của trang web — để dù thư viện UI có gắn bất kỳ class nào chứa chữ modal / popup lên <body> (vd has-modal, modal-active, modal-open...) thì <body> cũng không bao giờ bị nhận nhầm thành popup
+            // - document.documentElement: chính là thẻ gốc <html> của trang web. Giống như BootstrapVue gắn class modal-open lên <body>, nhiều thư viện UI khác lại gắn class modal-open / popup-open lên thẻ <html> để khoá cuộn trang khi mở popup — nên m !== document.documentElement chặn không cho thẻ <html> bị bắt nhầm thành modal
+            // + !/\b(modal|popup|drawer)-(open|backdrop)\b/i.test(classOf(m)): Loại bỏ các thẻ mang class giả modal (không phải hộp thoại popup thật). Dấu \b bắt đúng nguyên từ, cờ i bỏ qua hoa/thường, dấu ! phía trước để loại bỏ các thẻ khớp mẫu này
+            //      - modal-open / popup-open / drawer-open: class đánh dấu trạng thái hay bị gắn lên khung bọc toàn trang (<body>, #__nuxt, .app-wrapper) mỗi khi mở popup
+            //      - modal-backdrop / popup-backdrop / drawer-backdrop: lớp nền tối mờ phủ phía sau popup (không chứa nội dung voucher)
+            // - uiRoot là khung nút nổi #cps-auto-root của chính script (được gắn thẳng vào document.body). Một popup/modal thật của web không bao giờ bọc lấy uiRoot — chỉ có những thẻ bọc cả trang mới chứa uiRoot
+            // - !m.contains(uiRoot): loại bất kỳ thẻ m nào đang ôm trọn cả uiRoot (lớp chốt chặn dự phòng thêm để chắc chắn không nhận nhầm khung toàn trang làm modal)
             // - !ui.contains(m): loại trừ giao diện nổi của chính script (#cps-auto-root)
             // - isVisible(m): chỉ lấy modal đang thực sự hiển thị trên màn hình
             // - m.getBoundingClientRect().height > 80: loại các thanh thông báo nhỏ, tooltip, hoặc overlay chưa bung nội dung
             // - m.querySelector('button, [role="button"], input'): đảm bảo bên trong có ít nhất 1 nút bấm hoặc ô nhập (đúng đặc trưng của popup tương tác như modal chọn voucher, tránh nhận nhầm banner/ảnh popup trang trí)
-            (m) => !ui.contains(m) && isVisible(m) && m.getBoundingClientRect().height > 80 && m.querySelector('button, [role="button"], input')
+            (m) =>
+                m !== document.body &&
+                m !== document.documentElement &&
+                !/\b(modal|popup|drawer)-(open|backdrop)\b/i.test(classOf(m)) &&
+                !ui.contains(m) &&
+                (!uiRoot || !m.contains(uiRoot)) &&
+                isVisible(m) &&
+                m.getBoundingClientRect().height > 80 &&
+                m.querySelector('button, [role="button"], input')
         );
     }
 
@@ -745,12 +761,12 @@
     // === Quét popup modal để gom danh sách các thẻ voucher đang hiển thị, phân biệt 2 kiểu UI (tick radio/checkbox hoặc bấm nút "Áp dụng") ===
     // - Mỗi thẻ trả về { action, card, text, selected, usable, mode } để applyBestVoucher chấm điểm và chọn mã giảm nhiều nhất
     function collectVoucherCards(modal) {
-        // - Ưu tiên tìm radio/checkbox chuẩn; nếu không có thì tìm radio/checkbox custom vẽ bằng div (vd .mvc__radio của CellphoneS); cuối cùng mới tìm theo nút chữ
-        let mode = 'select';
-        let actions = [...modal.querySelectorAll(`${RADIO_SEL}, ${CHECKBOX_SEL}`)];
+        // - Ưu tiên tìm radio/checkbox custom vẽ bằng div (vd .mvc__radio của CellphoneS); sau đó mới tìm radio/checkbox chuẩn; cuối cùng là nút chữ
+        let mode = 'custom-select';
+        let actions = [...modal.querySelectorAll('.mvc__radio, .mvc__checkbox, [class*="__radio"], [class*="__checkbox"]')].filter(isVisible);
         if (!actions.length) {
-            actions = [...modal.querySelectorAll('.mvc__radio, .mvc__checkbox, [class*="__radio"], [class*="__checkbox"]')].filter(isVisible);
-            if (actions.length) mode = 'custom-select';
+            mode = 'select';
+            actions = [...modal.querySelectorAll(`${RADIO_SEL}, ${CHECKBOX_SEL}`)];
         }
         if (!actions.length) {
             // - Nếu không có radio/checkbox → chuyển sang mode = 'button', tìm các nút đang hiện có chữ khớp VOUCHER_ACTION_TEXT (áp dụng, chọn, dùng ngay, bỏ chọn, đã áp dụng...)
