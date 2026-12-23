@@ -933,15 +933,33 @@
 
             await sleep(CONFIG.stepDelayMs);
 
-            // - Chỉ bấm nút xác nhận nằm ngoài các thẻ voucher (tránh bấm nhầm "Áp dụng" của voucher khác)
+            // - Chỉ bấm nút xác nhận ở footer: loại nút nằm trong thẻ voucher, nút bị disabled và nút "Áp dụng" của ô nhập mã thủ công ở đầu popup
             if (isVisible(modal)) {
                 const confirmRe =
                     best.mode === 'button' ? /^(xác nhận|đồng ý|xong|hoàn tất)$/ : /^(áp dụng|xác nhận|đồng ý|xong|hoàn tất)$/;
-                // - Tìm nút xác nhận ở footer nằm ngoài mọi thẻ voucher !all.some((c) => c.card.contains(b)), rồi click kèm { trustedScope: modal } để không bị FORBIDDEN_FINAL_RE chặn nhầm khi chạy ở trang payment-info
-                // - Kiểm tra nút b không nằm bên trong bất kỳ thẻ voucher nào trong all — đảm bảo chỉ bấm đúng nút xác nhận chung ở footer của popup, không bấm nhầm nút "Áp dụng" nằm trong một thẻ voucher khác
-                const confirm = findAllByText(confirmRe, { root: modal }).find((b) => !all.some((c) => c.card.contains(b)));
+
+                // + Danh sách các nút xác nhận hợp lệ ở footer của modal. Tìm mọi chữ khớp confirmRe trong modal, leo lên thẻ <button> bọc ngoài, rồi lọc qua 3 màng lọc:
+                // - 1) Không nằm bên trong thẻ voucher nào
+                // - 2) Không bị disabled
+                // - 3) Không nằm chung khung với ô <input> nhập mã tay (chặn đứng nút "Áp dụng" ở đầu popup)
+                const confirmBtns = findAllByText(confirmRe, { root: modal })
+                    .map((b) => b.closest('button, [role="button"]') || b)
+                    .filter(
+                        (btn) =>
+                            !all.some((c) => c.card.contains(btn)) &&
+                            !isDisabledEl(btn) &&
+                            // - (a) => a !== modal && a.querySelector('input[type="text"], input:not([type])'): tức là từ nút btn, leo lên tối đa 2 cấp thẻ cha (a) để xem nút này có đang nằm chung khung với ô nhập mã tay hay không
+                            !closestWith(btn, (a) => a !== modal && a.querySelector('input[type="text"], input:not([type])'), 2)
+                    );
+
+                // - Chốt đúng 1 nút cuối cùng để bấm. Ưu tiên nút ghi rõ Xác nhận / Đồng ý / Xong / Hoàn tất. Nếu không có thì lấy nút cuối cùng (vì nút xác nhận luôn nằm ở đáy popup)
+                const confirm =
+                    confirmBtns.find((btn) => /^(xác nhận|đồng ý|xong|hoàn tất)$/.test(norm(btn.textContent))) ||
+                    confirmBtns[confirmBtns.length - 1] ||
+                    null;
+
                 if (confirm) {
-                    safeClick(confirm.closest('button, [role="button"]') || confirm, { trustedScope: modal });
+                    safeClick(confirm, { trustedScope: modal });
                     await sleep(CONFIG.stepDelayMs);
                 }
             }
