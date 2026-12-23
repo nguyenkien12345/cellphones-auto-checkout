@@ -1800,7 +1800,7 @@
                 gain.gain.setValueAtTime(0.0001, t);
                 // - Tại t + 0.02s: vặn nhanh lên 0.3 (30% âm lượng — vừa tai, không giật mình, không bị tiếng "bụp")
                 gain.gain.exponentialRampToValueAtTime(0.3, t + 0.02);
-                // - ại t + 0.45s: nhỏ dần mượt về 0.0001 (ngân tắt như tiếng chuông)
+                // - Tại t + 0.45s: nhỏ dần mượt về 0.0001 (ngân tắt như tiếng chuông)
                 gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
 
                 // - Cắm dây nối theo chuỗi: máy tạo nốt nhạc (osc) -> bộ chỉnh âm lượng to/nhỏ (gain) -> loa máy tính (ctx.destination)
