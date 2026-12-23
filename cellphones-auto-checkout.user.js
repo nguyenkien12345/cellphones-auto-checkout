@@ -211,17 +211,17 @@
         let minOrder = 0;
 
         for (const m of moneyMatches(text)) {
-            // - Cắt ra 30 ký tự đứng ngay trước mốc tiền m để xem ngữ cảnh (Math.max(0, ...) để không bị âm nếu m.index < 30)
-            const before = text.slice(Math.max(0, m.index - 30), m.index);
+            // - Cắt ra 30 ký tự đứng ngay trước mốc tiền m rồi bỏ dấu bằng fold() để bắt được cả lỗi gõ dấu của web (vd CellphoneS ghi nhầm "đơn tối thiếu" thay vì "đơn tối thiểu"!)
+            const before = fold(text.slice(Math.max(0, m.index - 30), m.index));
 
             // - Vị trí gần nhất của nhóm điều kiện đơn tối thiểu
-            const iMin = lastIndexOfAny(before, ['tối thiểu', 'đơn từ', 'đơn hàng từ', 'đơn trên', 'áp dụng cho đơn']);
+            const iMin = lastIndexOfAny(before, ['toi thieu', 'don tu', 'don hang tu', 'don tren', 'ap dung cho don']);
 
             // - Vị trí gần nhất của mức trần
-            const iCap = lastIndexOfAny(before, ['tối đa']);
+            const iCap = lastIndexOfAny(before, ['toi da']);
 
             // - Vị trí gần nhất của giảm trực tiếp
-            const iDirect = lastIndexOfAny(before, ['giảm', 'hoàn', 'trị giá', 'tặng']);
+            const iDirect = lastIndexOfAny(before, ['giam', 'hoan', 'tri gia', 'tang']);
 
             // - Vị trí lớn nhất = từ khoá gần số tiền m nhất
             const top = Math.max(iMin, iCap, iDirect);
@@ -845,8 +845,11 @@
 
     // === Mở popup "Áp dụng mã giảm giá", quét và chấm điểm toàn bộ voucher khả dụng theo tổng đơn hàng để chọn mã giảm nhiều nhất rồi xác nhận và luôn đóng gọn popup ===
     async function applyBestVoucher(report) {
-        // + Tìm nút mở popup voucher
-        const label = await waitFor(() => findByText(/^áp dụng mã giảm giá$/), { timeout: 4000 });
+        // + Tìm nút mở popup voucher (khớp cả lúc chưa áp mã "Áp dụng mã giảm giá" lẫn lúc đã áp sẵn từ giỏ hàng)
+        const label = await waitFor(
+            () => findByText(/^(áp dụng mã giảm giá|đã áp dụng .*mã.*|mã giảm giá|mã khuyến mãi)$/),
+            { timeout: 4000 }
+        );
         if (!label) {
             log.info('Không thấy mục "Áp dụng mã giảm giá" – bỏ qua.');
             report.push('Voucher: không có mục mã');
