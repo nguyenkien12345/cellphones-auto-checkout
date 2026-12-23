@@ -1587,7 +1587,7 @@
         report.push(`Thanh toán: ${chosen.name}`);
     }
 
-    // === Nếu trang có hỏi "Bạn có muốn xuất hóa đơn công ty không?" thì luôn tick chọn "Không" ===
+    // === Nếu trang thanh toán hiện câu hỏi "Bạn có muốn xuất hóa đơn công ty không?" thì luôn tự tick chọn "Không" (hỗ trợ cả radio chuẩn lẫn custom) ===
     async function selectNoCompanyInvoice(report) {
         const prompt = findByText(/xuất (hóa|hoá) đơn công ty/, { maxLen: 100 });
         if (!prompt) return;
@@ -1599,9 +1599,38 @@
             return;
         }
 
+        // - Tìm phần tử sâu nhất bên trong row có nội dung chính xác là "không"
+        // VD: thẻ chữ <span>Không</span> hoặc <label for="vat-no">Không</label>
         const noLabel = findByText(/^không$/, { root: row, maxLen: 20 });
+
+        // - Tìm mã liên kết for="..." để lát gọi document.getElementById(forId) lấy đúng thẻ <input> đi kèm — xử lý cho kiểu HTML mà <input> và <label> đứng tách rời nhau
+        // VD: 
+        // <input type="radio" id="vat-no" />
+        // <label for="vat-no">
+        //      <span>Không</span>
+        // </label>
+        // => Lúc này: noLabel là <span> còn closest('label') lấy được "vat-no"
         const forId = noLabel.closest('label')?.getAttribute('for') || noLabel.getAttribute('for');
+
+        // - Leo ngược từ noLabel lên tối đa 3 cấp tìm khung bọc riêng của mục "Không" có chứa đúng 1 nút radio
         const ownWrap = closestWith(noLabel, (a) => a !== row && a.querySelectorAll(RADIO_SEL).length === 1, 3);
+
+        // + noLabel.closest('label')?.control: Trong đó .control là thuộc tính có sẵn của thẻ <label> trong trình duyệt: tự trả về <input> đang liên kết với <label> đó
+        //   Khớp kiểu: <label><input type="radio"> Không</label>
+        // + forId && document.getElementById(forId): Thuộc tính for="vat-no" trỏ tới thẻ custom (VD <div id="vat-no" role="radio">), vì .control ở trên chỉ nhận thẻ form chuẩn (<input>)
+        //   Khớp kiểu: 
+        //      <div id="vat-no" role="radio"></div>
+        //      <label for="vat-no">Không</label>
+        // + ownWrap && ownWrap.querySelector(RADIO_SEL): Dùng khi web không xài <label> mà bọc từng lựa chọn bằng <div>
+        //   Khớp kiểu:
+        //      <div class="opt">
+        //          <input type="radio">
+        //          <span>Không</span>
+        //      </div>
+        // + noLabel.previousElementSibling?.matches?.(RADIO_SEL) ? noLabel.previousElementSibling : null: Phương án cuối khi cả "Có" lẫn "Không" xếp phẳng chung 1 thẻ cha, không có khung bọc riêng: kiểm tra thẻ đứng liền ngay trước noLabel (previousElementSibling) xem có phải radio không
+        //   Khớp kiểu:
+        //      <input type="radio"><span>Có</span>
+        //      <input type="radio"><span>Không</span>
         const radio =
             noLabel.closest('label')?.control ||
             (forId && document.getElementById(forId)) ||
@@ -1616,6 +1645,9 @@
                 ok = await clickToggle(radio, noLabel.closest('label') || ownWrap || noLabel.parentElement, true);
             }
         } else {
+            // - 1) Ưu tiên thẻ <label>, <button> hoặc [role="radio"] bọc ngoài chữ "Không" (nơi thường gắn sự kiện click và class active)
+            // - 2) Nếu không có thẻ trên, lấy thẻ cha trực tiếp bọc chung cả vòng tròn custom + chữ "Không"
+            // - 3) Bấm thẳng vào chính thẻ chữ "Không"
             const clickable = noLabel.closest('label, button, [role="radio"]') || noLabel.parentElement || noLabel;
             if (isActiveLike(clickable)) {
                 log.info('Hoá đơn công ty: đã chọn sẵn "Không".');
@@ -1629,13 +1661,15 @@
         report.push(ok ? 'HĐ công ty: Không' : 'HĐ công ty: CHƯA CHỌN');
     }
 
-    // === Nếu tổng tiền đơn hàng vượt ngưỡng (mặc định 10 triệu) thì bật alert cảnh báo của trình duyệt ===
+    // === Đọc "Tổng tiền" cuối cùng trên trang thanh toán; nếu vượt ngưỡng CONFIG.highValueThreshold thì bật window.alert nhắc kiểm tra kỹ ===
     function warnIfHighOrderTotal() {
         const total = readAmountByLabel(/^tổng tiền$/);
+
         if (total == null) {
             log.warn('Không đọc được tổng tiền – bỏ qua cảnh báo đơn giá trị cao.');
             return;
         }
+
         if (total > CONFIG.highValueThreshold) {
             const msg = `⚠️ Đơn hàng trên ${fmt(CONFIG.highValueThreshold)} (hiện tại: ${fmt(total)}).\nHãy kiểm tra kỹ sản phẩm, chi nhánh và ưu đãi trước khi bấm thanh toán!`;
             log.warn(msg);
