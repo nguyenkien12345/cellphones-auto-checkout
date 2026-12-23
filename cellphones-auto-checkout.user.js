@@ -1755,33 +1755,60 @@
     let audioCtx = null;
 
     // === Tạo (1 lần) và đánh thức AudioContext. Gọi ngay lúc bấm nút vì trình duyệt chỉ cho phát tiếng sau khi người dùng đã tương tác với trang ===
+    // - Trình duyệt (Chrome/Safari) có luật chống spam âm thanh (Autoplay Policy): trang web không được phép tự kêu nếu người dùng chưa bấm gì vào trang — AudioContext tạo ra lúc chưa bấm sẽ bị ngủ đông (state === 'suspended') 
     function unlockAudio() {
         if (!CONFIG.doneSound) return null;
+
         try {
+            // - Chỉ tạo 1 bộ phát âm thanh duy nhất rồi dùng lại mãi (singleton), không tạo mới tràn lan mỗi lần phát
             audioCtx = audioCtx || new AudioContext();
-            if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => { /* bị chặn autoplay */ });
+
+            // - Nếu bộ phát đang ở trạng thái ngủ đông (suspended) thì đánh thức dậy (resume())
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => { /* bị chặn autoplay */ });
+            }
         } catch (e) {
             log.debug('Không khởi tạo được âm thanh', e);
         }
+
         return audioCtx;
     }
 
-    // === Phát 2 nốt "ting ting" báo đã chạy xong. Lỗi âm thanh không bao giờ làm hỏng quy trình ===
+    // === Tự tổng hợp và phát 2 tiếng chuông "ting–ting" (A5 -> E6) bằng Web Audio API khi chạy xong, không cần file mp3 ===
+    // - Hình dung đường đi của âm thanh (như 1 cái đàn mini): [osc: máy phát sóng âm] ──> [gain: nút vặn âm lượng] ──> [ctx.destination: loa máy tính]
     function playDoneSound() {
         const ctx = unlockAudio();
         if (!ctx) return;
+
         try {
             // - Mỗi nốt: [tần số Hz, thời điểm bắt đầu (giây)]
+            // + Phát 2 nốt nối tiếp nhau:
+            // - Nốt 1: 880 Hz (nốt La cao — "ting" thấp), bắt đầu ngay lập tức (at = 0s)
+            // - Nốt 2: 1318.5 Hz (nốt Mi cao — "ting" cao), bắt đầu sau 0.18 giây
             for (const [freq, at] of [[880, 0], [1318.5, 0.18]]) {
+                // - Lấy mốc thời gian chính xác của đồng hồ âm thanh cộng thêm độ trễ at
                 const t = ctx.currentTime + at;
+
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
+
+                // - Chỉnh cao độ (tần số) của nốt nhạc
                 osc.frequency.value = freq;
-                // - Tăng âm lượng nhanh rồi nhỏ dần để nghe như tiếng chuông, không bị "bụp"
+
+                // + 3 dòng gain.gain (tạo hình âm lượng kiểu tiếng chuông — vặn to rồi ngân nhỏ dần)
+                // - Tại t: âm lượng gần như im lặng (0.0001 — không dùng 0 vì hàm exponentialRampToValueAtTime toán học không nhận số 0)
                 gain.gain.setValueAtTime(0.0001, t);
+                // - Tại t + 0.02s: vặn nhanh lên 0.3 (30% âm lượng — vừa tai, không giật mình, không bị tiếng "bụp")
                 gain.gain.exponentialRampToValueAtTime(0.3, t + 0.02);
+                // - ại t + 0.45s: nhỏ dần mượt về 0.0001 (ngân tắt như tiếng chuông)
                 gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+
+                // - Cắm dây nối theo chuỗi: máy tạo nốt nhạc (osc) -> bộ chỉnh âm lượng to/nhỏ (gain) -> loa máy tính (ctx.destination)
+                // - Nếu không nối ra ctx.destination thì nốt nhạc chỉ chạy ngầm trong bộ nhớ, loa sẽ không phát ra tiếng
+                // - Vì connect(gain) trả về chính gain, nên có thể viết nối đuôi 1 dòng thay cho 2 dòng osc.connect(gain); gain.connect(ctx.destination);
                 osc.connect(gain).connect(ctx.destination);
+
+                // - Bật nốt tại t và tắt hẳn sau 0.5 giây để giải phóng tài nguyên
                 osc.start(t);
                 osc.stop(t + 0.5);
             }
