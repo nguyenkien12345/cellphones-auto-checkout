@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CellphoneS Auto Checkout Helper (Gò Vấp)
 // @namespace    https://cellphones.com.vn/
-// @version      2.0.0
+// @version      2.1.0
 // @description  Tự tick sản phẩm trong giỏ, áp mã giảm tốt nhất, chọn Nhận tại cửa hàng (Gò Vấp) và phương thức thanh toán có ưu đãi. KHÔNG BAO GIỜ tự bấm nút thanh toán cuối cùng.
 // @match        https://cellphones.com.vn/*
 // @run-at       document-idle
@@ -65,6 +65,10 @@
         stateTtlMs: 3 * 60 * 1000,
         // - maxVisitsPerRoute (2): Tối đa 2 lần vào cùng 1 route trong 1 phiên chạy - chặn vòng lặp vô hạn nếu web tự redirect qua lại giữa /cart và /cart/payment-info 
         maxVisitsPerRoute: 2,
+        // - highValueThreshold: Ngưỡng tổng tiền (VNĐ) để bật window.alert cảnh báo đơn giá trị cao
+        highValueThreshold: 10_000_000,
+        // - doneSound: true = phát tiếng "ting ting" khi chạy xong ở trang thanh toán; false = tắt tiếng
+        doneSound: true,
         // - debug: false = ẩn log.debug cho gọn Console; bật true khi cần soi lỗi chi tiết
         debug: false,
     });
@@ -1583,7 +1587,64 @@
         report.push(`Thanh toán: ${chosen.name}`);
     }
 
-    // === Điều phối toàn bộ quy trình tự động trên trang /cart/payment-info theo đúng thứ tự: Chờ trang tải -> Nhận tại cửa hàng -> Chọn Tỉnh -> Chọn Quận -> Chọn cửa hàng ưu tiên -> Áp mã lần 2 -> Chọn thanh toán có ưu đãi (Không bấm đặt hàng) ===
+    // === Nếu trang có hỏi "Bạn có muốn xuất hóa đơn công ty không?" thì luôn tick chọn "Không" ===
+    async function selectNoCompanyInvoice(report) {
+        const prompt = findByText(/xuất (hóa|hoá) đơn công ty/, { maxLen: 100 });
+        if (!prompt) return;
+
+        const row = closestWith(prompt, (a) => findByText(/^không$/, { root: a, maxLen: 20 }), 4);
+        if (!row) {
+            log.warn('Thấy mục xuất hoá đơn công ty nhưng không tìm thấy lựa chọn "Không".');
+            report.push('HĐ công ty: CHƯA CHỌN');
+            return;
+        }
+
+        const noLabel = findByText(/^không$/, { root: row, maxLen: 20 });
+        const forId = noLabel.closest('label')?.getAttribute('for') || noLabel.getAttribute('for');
+        const ownWrap = closestWith(noLabel, (a) => a !== row && a.querySelectorAll(RADIO_SEL).length === 1, 3);
+        const radio =
+            noLabel.closest('label')?.control ||
+            (forId && document.getElementById(forId)) ||
+            (ownWrap && ownWrap.querySelector(RADIO_SEL)) ||
+            (noLabel.previousElementSibling?.matches?.(RADIO_SEL) ? noLabel.previousElementSibling : null);
+
+        let ok = true;
+        if (radio) {
+            if (isChecked(radio)) {
+                log.info('Hoá đơn công ty: đã chọn sẵn "Không".');
+            } else {
+                ok = await clickToggle(radio, noLabel.closest('label') || ownWrap || noLabel.parentElement, true);
+            }
+        } else {
+            const clickable = noLabel.closest('label, button, [role="radio"]') || noLabel.parentElement || noLabel;
+            if (isActiveLike(clickable)) {
+                log.info('Hoá đơn công ty: đã chọn sẵn "Không".');
+            } else {
+                ok = safeClick(clickable) && !!(await waitFor(() => isActiveLike(clickable), { timeout: 2000 }));
+            }
+        }
+
+        // - Chỉ báo "Không" khi đã xác nhận được trạng thái tick, tránh báo sai làm bạn bỏ sót
+        if (!ok) log.warn('Không xác nhận được tick "Không" ở mục hoá đơn công ty.');
+        report.push(ok ? 'HĐ công ty: Không' : 'HĐ công ty: CHƯA CHỌN');
+    }
+
+    // === Nếu tổng tiền đơn hàng vượt ngưỡng (mặc định 10 triệu) thì bật alert cảnh báo của trình duyệt ===
+    function warnIfHighOrderTotal() {
+        const total = readAmountByLabel(/^tổng tiền$/);
+        if (total == null) {
+            log.warn('Không đọc được tổng tiền – bỏ qua cảnh báo đơn giá trị cao.');
+            return;
+        }
+        if (total > CONFIG.highValueThreshold) {
+            const msg = `⚠️ Đơn hàng trên ${fmt(CONFIG.highValueThreshold)} (hiện tại: ${fmt(total)}).\nHãy kiểm tra kỹ sản phẩm, chi nhánh và ưu đãi trước khi bấm thanh toán!`;
+            log.warn(msg);
+            // - Chờ 800ms để UI kịp hiện "✅ Xong" và tiếng chuông phát hết trước khi alert tạm dừng tab
+            setTimeout(() => window.alert(msg), 800);
+        }
+    }
+
+    // === Điều phối toàn bộ quy trình tự động trên trang /cart/payment-info theo đúng thứ tự: Chờ trang tải -> Nhận tại cửa hàng -> Chọn Tỉnh -> Chọn Quận -> Chọn cửa hàng ưu tiên -> Không xuất HĐ công ty -> Áp mã lần 2 -> Chọn thanh toán có ưu đãi -> Cảnh báo nếu > 10 triệu (Không bấm đặt hàng) ===
     async function handlePayment(report) {
         await step(
             'Chờ trang thanh toán tải',
@@ -1615,9 +1676,13 @@
             report.push('Địa điểm: CHƯA CHỌN');
         }
 
+        await step('Chọn không xuất HĐ công ty', () => selectNoCompanyInvoice(report));
+
         await step('Áp mã giảm giá (lần 2)', () => applyBestVoucher(report));
 
         await step('Chọn phương thức thanh toán', () => selectPaymentMethod(report));
+
+        warnIfHighOrderTotal();
     }
 
     /* ============================================================
@@ -1682,6 +1747,47 @@
         if (p.startsWith('/cart/')) return 'cart-other';
 
         return 'other';
+    }
+
+    /* ============================================================
+     * ÂM THANH (Web Audio, không cần file mp3)
+     * ============================================================ */
+    let audioCtx = null;
+
+    // === Tạo (1 lần) và đánh thức AudioContext. Gọi ngay lúc bấm nút vì trình duyệt chỉ cho phát tiếng sau khi người dùng đã tương tác với trang ===
+    function unlockAudio() {
+        if (!CONFIG.doneSound) return null;
+        try {
+            audioCtx = audioCtx || new AudioContext();
+            if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => { /* bị chặn autoplay */ });
+        } catch (e) {
+            log.debug('Không khởi tạo được âm thanh', e);
+        }
+        return audioCtx;
+    }
+
+    // === Phát 2 nốt "ting ting" báo đã chạy xong. Lỗi âm thanh không bao giờ làm hỏng quy trình ===
+    function playDoneSound() {
+        const ctx = unlockAudio();
+        if (!ctx) return;
+        try {
+            // - Mỗi nốt: [tần số Hz, thời điểm bắt đầu (giây)]
+            for (const [freq, at] of [[880, 0], [1318.5, 0.18]]) {
+                const t = ctx.currentTime + at;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.frequency.value = freq;
+                // - Tăng âm lượng nhanh rồi nhỏ dần để nghe như tiếng chuông, không bị "bụp"
+                gain.gain.setValueAtTime(0.0001, t);
+                gain.gain.exponentialRampToValueAtTime(0.3, t + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+                osc.connect(gain).connect(ctx.destination);
+                osc.start(t);
+                osc.stop(t + 0.5);
+            }
+        } catch (e) {
+            log.warn('Không phát được âm thanh', e);
+        }
     }
 
     /* ============================================================
@@ -1798,6 +1904,7 @@
 
                     ui.status(`✅ Xong – hãy kiểm tra lại & TỰ bấm thanh toán. ${report.join(' · ')}`, 'ok');
                     log.info('Hoàn tất:', report);
+                    playDoneSound();
                     return;
 
                 default:
@@ -1833,6 +1940,8 @@
     function start() {
         // - Đang chạy dở rồi thì bỏ qua (tránh bấm đúp chạy song song)
         if (currentCtrl) return;
+
+        unlockAudio();
 
         State.write({
             startedAt: Date.now(),
