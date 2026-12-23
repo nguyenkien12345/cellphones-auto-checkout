@@ -1735,7 +1735,7 @@
             rerunRequested = true;
             return;
         }
-        
+
         const state = State.read();
         if (!state) return;
 
@@ -1755,7 +1755,7 @@
             if (state.visits[route] > CONFIG.maxVisitsPerRoute) {
                 throw new StopError('Phát hiện vòng lặp chuyển trang – đã dừng để an toàn.');
             }
-            
+
             // - Lưu lại bộ đếm mới + làm mới dấu thời gian updatedAt
             State.write(state);
 
