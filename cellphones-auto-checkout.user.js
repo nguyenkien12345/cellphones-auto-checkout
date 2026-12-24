@@ -1699,7 +1699,20 @@
         }
     }
 
-    // === Điều phối toàn bộ quy trình tự động trên trang /cart/payment-info theo đúng thứ tự: Chờ trang tải -> Nhận tại cửa hàng -> Chọn Tỉnh -> Chọn Quận -> Chọn cửa hàng ưu tiên -> Không xuất HĐ công ty -> Áp mã lần 2 -> Chọn thanh toán có ưu đãi -> Cảnh báo nếu > 10 triệu (Không bấm đặt hàng) ===
+    // === Cuộn mượt xuống nút "THANH TOÁN" ở cuối trang để bạn tiện kiểm tra và tự bấm (chỉ cuộn, không click) ===
+    function scrollToPayButton() {
+        const payBtn = [...document.querySelectorAll('button, a, [role="button"]')].find(
+            (b) => !ui.contains(b) && isVisible(b) && FORBIDDEN_FINAL_RE.test(norm(b.textContent))
+        );
+
+        if (!payBtn) return;
+
+        try {
+            payBtn.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+        } catch (_) { /* ignore */ }
+    }
+
+    // === Điều phối toàn bộ quy trình tự động trên trang /cart/payment-info theo đúng thứ tự: Chờ trang tải -> Nhận tại cửa hàng -> Chọn Tỉnh -> Chọn Quận -> Chọn cửa hàng ưu tiên -> Không xuất HĐ công ty -> Áp mã lần 2 -> Chọn thanh toán có ưu đãi -> Cuộn tới nút THANH TOÁN -> Cảnh báo nếu > 10 triệu (Không bấm đặt hàng) ===
     async function handlePayment(report) {
         await step(
             'Chờ trang thanh toán tải',
@@ -1736,6 +1749,8 @@
         await step('Áp mã giảm giá (lần 2)', () => applyBestVoucher(report));
 
         await step('Chọn phương thức thanh toán', () => selectPaymentMethod(report));
+
+        scrollToPayButton();
 
         warnIfHighOrderTotal();
     }
