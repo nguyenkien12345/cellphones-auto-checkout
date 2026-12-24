@@ -1497,7 +1497,6 @@
 
                 // - Leo ngược từ label lên tối đa 4 cấp thẻ cha
                 for (let i = 0; i < 4 && node.parentElement; i++) {
-                    // - Nếu node đã ôm sang tên trường khác (others.some(...)) → break ngay, không lấy nhầm ô của trường bên cạnh
                     node = node.parentElement;
                     const t = norm(node.textContent);
 
