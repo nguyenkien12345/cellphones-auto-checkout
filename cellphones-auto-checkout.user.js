@@ -1439,47 +1439,82 @@
             log.warn('Không thấy lựa chọn "Giao hàng tận nơi".');
             return;
         }
+
         const clickable = tab.closest('button, [role="tab"], [role="radio"], label, a') || tab;
         if (isActiveLike(clickable) || locateField('phường/xã')) {
             log.info('Đang ở chế độ Giao hàng tận nơi.');
             return;
         }
+
         safeClick(clickable);
+
         await waitFor(() => locateField('phường/xã') || isActiveLike(clickable), { timeout: 4000 });
+
         await sleep(CONFIG.stepDelayMs);
     }
 
     // === Điền chữ vào thẻ <input>/<textarea> theo chuẩn reactive (Vue/Nuxt/React nhận được v-model) ===
     function setNativeInputValue(el, value) {
+        // - Chọn đúng nguyên mẫu (prototype) gốc của trình duyệt tuỳ theo el là <textarea> hay <input>
         const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+
+        // - Lấy ra hàm set gốc của trình duyệt cho thuộc tính value (tránh trường hợp React/framework đã ghi đè el.value để theo dõi thay đổi, khiến việc gán thẳng bị bỏ qua)
         const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-        if (setter) setter.call(el, value);
-        else el.value = value;
+
+        // - Với các web dùng Vue/Nuxt/React, gán thẳng el.value = "998/68/5 Quang Trung" chỉ đổi chữ hiển thị bên ngoài, còn biến state bên trong (v-model / useState) vẫn đang là chuỗi rỗng → lúc bạn bấm thanh toán web sẽ báo "Vui lòng nhập địa chỉ nhà"!
+        // - Gọi hàm set gốc đó lên el để ghi chữ value vào ô nhập (nếu không lấy được setter thì fallback về el.value = value)
+        if (setter) {
+            setter.call(el, value);
+        }
+        else {
+            el.value = value;
+        }
+
+        // - input: kích hoạt v-model / onChange cập nhật state ngay lập tức giống lúc bạn gõ phím.
+        // - change: báo đã hoàn tất thay đổi giá trị.
+        // - blur: báo đã rời khỏi ô nhập — kích hoạt luôn bước validate form (vd tắt dòng báo đỏ "Không được để trống" nếu có)
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         el.dispatchEvent(new Event('blur', { bubbles: true }));
     }
 
-    // === Tìm ô nhập chữ theo nhãn (hoặc placeholder dự phòng) rồi điền giá trị ===
+    // === Chờ và tìm đúng ô <input>/<textarea> theo nhãn labelRe (hoặc theo placeholderSel dự phòng), rồi điền value bằng setNativeInputValue ===
     async function fillTextField(labelRe, value, { placeholderSel = null, timeout = 5000 } = {}) {
         const INPUT_SEL = 'textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])';
+
         const findInput = () => {
             const label = findByText(labelRe, { maxLen: 50 });
+
+            // + Tầng 1 (tìm theo nhãn labelRe)
             if (label) {
                 const labelNorm = norm(label.textContent);
+
+                // - Danh sách tên các ô khác (VD đang tìm "địa chỉ nhà" -> others = ['tỉnh/thành phố', 'quận/huyện', 'phường/xã', 'cửa hàng', 'ghi chú']).
+                // Khi leo lên thẻ cha, hễ gặp tên ô nào trong others là dừng ngay để không điền nhầm sang ô bên cạnh
                 const others = FIELD_LABELS.filter((l) => !labelNorm.includes(l));
+
                 let node = label;
+
+                // - Leo ngược từ label lên tối đa 4 cấp thẻ cha
                 for (let i = 0; i < 4 && node.parentElement; i++) {
+                    // - Nếu node đã ôm sang tên trường khác (others.some(...)) → break ngay, không lấy nhầm ô của trường bên cạnh
                     node = node.parentElement;
                     const t = norm(node.textContent);
+
+                    // - Hễ leo lên tới thẻ cha có chứa tên của bất kỳ ô nào trong others, vòng lặp dừng ngay để không bao giờ điền nhầm "998/68/5 Quang Trung" vào ô "Phường/Xã" hay "Ghi chú"
                     if (others.some((l) => t.includes(l))) break;
+
                     const input = [...node.querySelectorAll(INPUT_SEL)].find((el) => !ui.contains(el) && isVisible(el));
+
                     if (input) return input;
                 }
             }
+
+            // + Tầng 2 (dự phòng theo placeholderSel)
             if (placeholderSel) {
                 return [...document.querySelectorAll(placeholderSel)].find((el) => !ui.contains(el) && isVisible(el)) || null;
             }
+
             return null;
         };
 
@@ -1488,13 +1523,19 @@
             log.warn(`Không thấy ô nhập "${labelRe}".`);
             return false;
         }
+
+        // - Nếu ô đã điền sẵn đúng chữ đó rồi thì bỏ qua, khỏi gõ lại
         if (norm(input.value) === norm(value)) {
             log.info(`Ô "${labelRe}" đã có sẵn giá trị.`);
             return true;
         }
+
         input.focus();
+
         setNativeInputValue(input, value);
+
         await sleep(CONFIG.stepDelayMs);
+
         return true;
     }
 
