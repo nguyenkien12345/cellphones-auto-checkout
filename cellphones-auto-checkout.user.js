@@ -48,6 +48,12 @@
         // - allowAnyStoreFallback: Nếu cả 3 chi nhánh trên đều hết hàng, false = để trống cho bạn tự chọn; true = chọn tạm chi nhánh đầu tiên còn hàng
         allowAnyStoreFallback: false,
 
+        // === Cấu hình giao hàng tận nơi (khi đơn >= 300k được miễn phí vận chuyển) ===
+        freeShipThreshold: 300_000,
+        ward: ['Phường 8', 'P. 8', 'P.8'],
+        streetAddress: '998/68/5 Quang Trung',
+        deliveryNote: 'Vui lòng gọi điện xác nhận có nhà không rồi mới giao',
+
         // === Cấu hình phương thức thanh toán ===
         // - preferredPayment: Regex nhận diện ví ưu tiên (VD: /momo/) khi nó có ưu đãi
         preferredPayment: /momo/,
@@ -1153,7 +1159,7 @@
     /* ============================================================
      * DROPDOWN (Tỉnh / Quận / Cửa hàng)
      * ============================================================ */
-    const FIELD_LABELS = ['tỉnh/thành phố', 'quận/huyện', 'cửa hàng'];
+    const FIELD_LABELS = ['tỉnh/thành phố', 'quận/huyện', 'phường/xã', 'cửa hàng', 'địa chỉ nhà', 'ghi chú'];
     const TRIGGER_SEL =
         'select, [role="combobox"], input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), [class*="select"], [class*="Select"], [class*="dropdown"]';
     const OPTION_SEL = '[role="option"], li, [class*="option"], [class*="item"]';
@@ -1424,6 +1430,72 @@
 
         // - Chờ cho form ổn định trước khi chọn Tỉnh/Quận/Cửa hàng
         await sleep(CONFIG.stepDelayMs);
+    }
+
+    // === Chuyển hình thức nhận hàng sang tab "Giao hàng tận nơi" (nếu đang chọn sẵn thì bỏ qua), rồi chờ ô Phường/Xã hiện ra ===
+    async function selectDelivery() {
+        const tab = await waitFor(() => findByText(/^giao hàng tận nơi$/), { timeout: 5000 });
+        if (!tab) {
+            log.warn('Không thấy lựa chọn "Giao hàng tận nơi".');
+            return;
+        }
+        const clickable = tab.closest('button, [role="tab"], [role="radio"], label, a') || tab;
+        if (isActiveLike(clickable) || locateField('phường/xã')) {
+            log.info('Đang ở chế độ Giao hàng tận nơi.');
+            return;
+        }
+        safeClick(clickable);
+        await waitFor(() => locateField('phường/xã') || isActiveLike(clickable), { timeout: 4000 });
+        await sleep(CONFIG.stepDelayMs);
+    }
+
+    // === Điền chữ vào thẻ <input>/<textarea> theo chuẩn reactive (Vue/Nuxt/React nhận được v-model) ===
+    function setNativeInputValue(el, value) {
+        const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, value);
+        else el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        el.dispatchEvent(new Event('blur', { bubbles: true }));
+    }
+
+    // === Tìm ô nhập chữ theo nhãn (hoặc placeholder dự phòng) rồi điền giá trị ===
+    async function fillTextField(labelRe, value, { placeholderSel = null, timeout = 5000 } = {}) {
+        const INPUT_SEL = 'textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])';
+        const findInput = () => {
+            const label = findByText(labelRe, { maxLen: 50 });
+            if (label) {
+                const labelNorm = norm(label.textContent);
+                const others = FIELD_LABELS.filter((l) => !labelNorm.includes(l));
+                let node = label;
+                for (let i = 0; i < 4 && node.parentElement; i++) {
+                    node = node.parentElement;
+                    const t = norm(node.textContent);
+                    if (others.some((l) => t.includes(l))) break;
+                    const input = [...node.querySelectorAll(INPUT_SEL)].find((el) => !ui.contains(el) && isVisible(el));
+                    if (input) return input;
+                }
+            }
+            if (placeholderSel) {
+                return [...document.querySelectorAll(placeholderSel)].find((el) => !ui.contains(el) && isVisible(el)) || null;
+            }
+            return null;
+        };
+
+        const input = await waitFor(findInput, { timeout });
+        if (!input) {
+            log.warn(`Không thấy ô nhập "${labelRe}".`);
+            return false;
+        }
+        if (norm(input.value) === norm(value)) {
+            log.info(`Ô "${labelRe}" đã có sẵn giá trị.`);
+            return true;
+        }
+        input.focus();
+        setNativeInputValue(input, value);
+        await sleep(CONFIG.stepDelayMs);
+        return true;
     }
 
     const KNOWN_METHODS = [
@@ -1725,23 +1797,49 @@
             { critical: true }
         );
 
-        // - Chuyển sang tab nhận tại cửa hàng (nếu đang chọn sẵn thì bỏ qua)
-        await step('Chọn Nhận tại cửa hàng', selectPickup);
+        // - Nếu tổng tiền >= 300k (đủ điều kiện miễn phí vận chuyển) thì hỏi người dùng có muốn chuyển sang Giao hàng tận nơi không
+        const orderTotal = readAmountByLabel(/^tổng tiền$/);
+        const useDelivery =
+            orderTotal != null &&
+            orderTotal >= CONFIG.freeShipThreshold &&
+            window.confirm(
+                `Đơn hàng (${fmt(orderTotal)}) đủ điều kiện MIỄN PHÍ GIAO HÀNG (từ ${fmt(CONFIG.freeShipThreshold)}).\n\n` +
+                `• Bấm OK: Chọn "Giao hàng tận nơi" (${CONFIG.streetAddress}, ${CONFIG.ward[0]})\n` +
+                `• Bấm Cancel: Giữ nguyên "Nhận tại cửa hàng"`
+            );
 
-        const province = await step('Chọn Tỉnh/Thành phố', () => selectDropdown('tỉnh/thành phố', CONFIG.province));
+        if (useDelivery) {
+            await step('Chọn Giao hàng tận nơi', selectDelivery);
 
-        const district = province && (await step('Chọn Quận/Huyện', () => selectDropdown('quận/huyện', CONFIG.district)));
-        if (district) {
-            const store = await step('Chọn cửa hàng', () =>
-                selectDropdown('cửa hàng', CONFIG.storePriority, {
-                    timeout: 6000,
-                    allowAny: CONFIG.allowAnyStoreFallback,
-                    mode: 'priority',
+            const province = await step('Chọn Tỉnh/Thành phố', () => selectDropdown('tỉnh/thành phố', CONFIG.province));
+            const district = province && (await step('Chọn Quận/Huyện', () => selectDropdown('quận/huyện', CONFIG.district)));
+            const ward = district && (await step('Chọn Phường/Xã', () => selectDropdown('phường/xã', CONFIG.ward)));
+            const addrOk = await step('Điền địa chỉ nhà', () => fillTextField(/^địa chỉ nhà\s*\*?$/, CONFIG.streetAddress));
+            await step('Điền ghi chú giao hàng', () =>
+                fillTextField(/^ghi chú(\s*\(nếu có\))?$/, CONFIG.deliveryNote, {
+                    placeholderSel: 'textarea[placeholder*="ghi chú" i], input[placeholder*="ghi chú" i]',
                 })
             );
-            report.push(store ? `Cửa hàng: ${store}` : 'Cửa hàng: CHƯA CHỌN');
+            report.push(ward && addrOk ? `Giao tận nơi: ${CONFIG.streetAddress}, ${ward}` : 'Giao tận nơi: CHƯA ĐỦ THÔNG TIN');
         } else {
-            report.push('Địa điểm: CHƯA CHỌN');
+            // - Chuyển sang tab nhận tại cửa hàng (nếu đang chọn sẵn thì bỏ qua)
+            await step('Chọn Nhận tại cửa hàng', selectPickup);
+
+            const province = await step('Chọn Tỉnh/Thành phố', () => selectDropdown('tỉnh/thành phố', CONFIG.province));
+
+            const district = province && (await step('Chọn Quận/Huyện', () => selectDropdown('quận/huyện', CONFIG.district)));
+            if (district) {
+                const store = await step('Chọn cửa hàng', () =>
+                    selectDropdown('cửa hàng', CONFIG.storePriority, {
+                        timeout: 6000,
+                        allowAny: CONFIG.allowAnyStoreFallback,
+                        mode: 'priority',
+                    })
+                );
+                report.push(store ? `Cửa hàng: ${store}` : 'Cửa hàng: CHƯA CHỌN');
+            } else {
+                report.push('Địa điểm: CHƯA CHỌN');
+            }
         }
 
         await step('Chọn không xuất HĐ công ty', () => selectNoCompanyInvoice(report));
